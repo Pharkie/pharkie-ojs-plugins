@@ -118,6 +118,8 @@ services:
       OJS_ADMIN_USER: ${OJS_ADMIN_USER:?OJS_ADMIN_USER not set in .env}
       OJS_ADMIN_PASSWORD: ${OJS_ADMIN_PASSWORD:?OJS_ADMIN_PASSWORD not set in .env}
       OJS_ADMIN_EMAIL: ${OJS_ADMIN_EMAIL:?OJS_ADMIN_EMAIL not set in .env}
+      # Pin in .env or every start writes a new random key into config.inc.php (entrypoint.sh)
+      OJS_APP_KEY: ${OJS_APP_KEY:-}
       OJS_API_KEY_SECRET: ${OJS_API_KEY_SECRET:?OJS_API_KEY_SECRET not set in .env}
       WPOJS_API_KEY_SECRET: ${WPOJS_API_KEY_SECRET:?WPOJS_API_KEY_SECRET not set in .env}
       WPOJS_ALLOWED_IPS: ${WPOJS_ALLOWED_IPS:?WPOJS_ALLOWED_IPS not set in .env}
