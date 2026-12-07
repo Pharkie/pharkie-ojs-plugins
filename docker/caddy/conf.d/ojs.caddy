@@ -32,6 +32,10 @@
 		# CF-Connecting-IP once the shared Caddy trusts Cloudflare's ranges, and
 		# the connecting address until then; never a value the client wrote.
 		header_up X-Forwarded-For {client_ip}
+		# Never a value the visitor wrote: the shared Caddy trusts Cloudflare, which
+		# passes a client-sent X-Forwarded-Host through, and OJS 3.5.0-3 pastes the
+		# host into its stylesheet's LESS unescaped (CVE-2025-67891).
+		header_up X-Forwarded-Host {host}
 	}
 
 	# Retired items (sea-ojs-private backfill/retired-dois.tsv: joint book reviews

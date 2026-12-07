@@ -12,9 +12,17 @@ if [ -z "$OJS_APP_KEY" ]; then
   export OJS_APP_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '/+=' | head -c 32)
 fi
 
+# allowed_hosts: the base URL's host, plus the names the box's own checks use
+# (monitor-safe.sh and setup.sh call http://localhost:80 and http://ojs:80; the
+# published port is localhost:8081). Never empty (CVE-2025-67891).
+if [ -z "${OJS_ALLOWED_HOSTS:-}" ]; then
+  OJS_HOST=$(printf '%s' "$OJS_BASE_URL" | sed -E 's#^[a-zA-Z]+://([^/:]+).*#\1#')
+  export OJS_ALLOWED_HOSTS="[\"$OJS_HOST\", \"localhost\", \"localhost:8081\", \"ojs\"]"
+fi
+
 # Only the variables we actually use in the template — envsubst replaces ALL ${} by
 # default, which blanks out anything not in the environment.
-VARS='$OJS_APP_KEY $OJS_BASE_URL $OJS_TIMEZONE $OJS_DB_HOST $OJS_DB_USER $OJS_DB_PASSWORD $OJS_DB_NAME'
+VARS='$OJS_APP_KEY $OJS_BASE_URL $OJS_ALLOWED_HOSTS $OJS_TIMEZONE $OJS_DB_HOST $OJS_DB_USER $OJS_DB_PASSWORD $OJS_DB_NAME'
 VARS="$VARS "'$OJS_API_KEY_SECRET $OJS_MAIL_FROM $OJS_SMTP_ENABLED $OJS_SMTP_HOST'
 VARS="$VARS "'$OJS_SMTP_PORT $OJS_SMTP_AUTH $OJS_SMTP_USER $OJS_SMTP_PASSWORD $WPOJS_ALLOWED_IPS'
 VARS="$VARS "'$WPOJS_WP_MEMBER_URL $WPOJS_SUPPORT_EMAIL $OJS_ARCHIVE_MOVED_TO'
