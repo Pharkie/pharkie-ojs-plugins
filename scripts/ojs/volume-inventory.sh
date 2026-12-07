@@ -26,10 +26,11 @@ cd "$(dirname "$0")/../.."
 DC="docker compose -f docker-compose.yml -f docker-compose.staging.yml"
 CID=$($DC ps -aq ojs)
 [ -n "$CID" ] || { echo "No ojs container in this project." >&2; exit 1; }
-IMG=$(docker inspect --format '{{.Config.Image}}' "$CID")
+# The image the container runs, by ID: after a build the name points at the new one.
+IMG=$(docker inspect --format '{{.Image}}' "$CID")
 VOL=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Name}}{{end}}{{end}}' "$CID")
 [ -n "$VOL" ] || { echo "The ojs container has no volume at /var/www/html." >&2; exit 1; }
-echo "Volume $VOL against image $IMG"
+echo "Volume $VOL against the image the ojs container runs ($(docker inspect --format '{{.Config.Image}}' "$CID"), ${IMG:7:12})"
 
 docker run --rm --entrypoint bash -v "$VOL":/live:ro "$IMG" -c '
   set -o pipefail

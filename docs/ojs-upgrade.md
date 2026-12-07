@@ -106,8 +106,9 @@ echo "$IMG | $VOL | $OLD | $BK"
    - `git fetch && git diff --stat HEAD <commit> -- plugins/ api/`: plugin
      code changes arrive with the checkout and are served at once, because
      they are bind-mounted.
-2. **Tag the running image for rollback**, before the build takes its name:
-   `docker tag "$IMG" "$IMG:rollback"`.
+2. **Tag the running image for rollback**, by the ID the container runs, so
+   it is the old image even after a build:
+   `docker tag "$(docker inspect --format '{{.Image}}' "$CID")" "$IMG:rollback"`.
 3. **Check out and build** while the old container still serves:
    `git checkout <commit> && $DC build ojs`.
 4. **Pause the URL monitors** from a workstation:
