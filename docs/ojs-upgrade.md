@@ -31,6 +31,11 @@ The sync leaves alone:
 | Top-level entries the image does not ship | A site verification file, a hand-made `.htaccess` |
 | Plugin folders the image does not ship | A plugin installed through the Plugin Gallery or by hand, such as `crossrefReferenceLinking` |
 
+Kept names are matched literally, so a name holding `[`, `*` or `?` is kept
+too. `docker/ojs/tests/code-sync.test.sh` runs the entrypoint's sync, with the
+image's rsync, against throwaway folders (`OJS_IMAGE=<image>` to pick the
+image); run it after changing the sync.
+
 Everything else in the tree is the image's. **A core file edited by hand on the
 server is replaced at the next new image.** A change to OJS's own code belongs
 in [`docker/ojs/patches/`](../docker/ojs/patches/) (see ARCHITECTURE.md, "OJS
@@ -45,6 +50,11 @@ when the database's OJS version (`versions` table) differs from the code's
 start, and the log says what to run. It starts them, after emptying `cache/`,
 as soon as the versions match. The same gate stops old code running over a
 newer database after a half-done rollback.
+
+The entrypoint never starts without the database. It waits two minutes for
+it, then exits, and Docker's restart policy starts it again. Whether OJS is
+installed is read from the database's tables, so a database it cannot reach
+is never taken for an empty one (which would run the installer).
 
 The upgrade itself is never run by the entrypoint. `tools/upgrade.php` changes
 the database for good and is not one transaction: a run that fails part-way is
@@ -80,7 +90,21 @@ As `www-data`, so the files it writes stay writable by Apache.
 ## On the server
 
 Not with `scripts/infra/deploy.sh`: its setup step would meet OJS held at the
-gate. In `/opt/pharkie-ojs-plugins`, with these set in the shell first:
+gate. Run PHP in the container as `www-data` (`exec -u www-data`), never as
+root, so the cache files it writes stay writable by Apache.
+
+The upgrade from 3.5.0-3 to 3.5.0-7 on the server took:
+
+| Step | Time |
+|---|---|
+| Build, while the old container serves (base image already pulled) | 65 s |
+| Stop | 4 s |
+| Database dump (97 MB gzipped) and code volume tar (146 MB) | about 25 s |
+| Start: code sync to the hold (12,186 files created, 11,256 deleted) | 13 s |
+| `upgrade.php upgrade` | 1 s |
+| **Stop to serving** | **about 90 s** |
+
+In `/opt/pharkie-ojs-plugins`, with these set in the shell first:
 
 ```bash
 DC="docker compose -f docker-compose.yml -f docker-compose.staging.yml"
@@ -93,8 +117,8 @@ echo "$IMG | $VOL | $OLD | $BK"
 ```
 
 1. **Look first**, while OJS serves:
-   - `$DC exec -T ojs php tools/upgrade.php check`: the code and database
-     versions, which should match.
+   - `$DC exec -T -u www-data ojs php tools/upgrade.php check`: the code and
+     database versions, which should match.
    - `grep -c '^OJS_APP_KEY=.' .env` prints 1 (never print the key). Without
      it every start writes a new key, and everyone is signed out.
    - `df -h / /var/lib/docker`: room for the new image (about 3 GB) and the
@@ -120,14 +144,18 @@ echo "$IMG | $VOL | $OLD | $BK"
    $DC exec -T ojs-db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' | gzip > "$BK/ojs-db.sql.gz"
    zcat "$BK/ojs-db.sql.gz" | tail -1     # "-- Dump completed on ..."
    docker run --rm --entrypoint tar -v "$VOL":/v:ro -v "$BK":/b "$IMG:rollback" czf /b/ojs_data.tgz -C /v .
+   gzip -t "$BK/ojs-db.sql.gz" && gzip -t "$BK/ojs_data.tgz" && echo "both backups readable"
    ```
+   Go on only if the last line prints "both backups readable". If it does
+   not, `$DC start ojs` brings the old journal back while you find out why.
 6. **Recreate**: `$DC up -d ojs`, then `$DC logs -f ojs` until it says
    "Holding Apache and cron". The sync lines come first.
 7. **Upgrade the database**: `$DC exec -T -u www-data ojs php tools/upgrade.php
    check`, then the upgrade command above. Within five seconds of
    "Successfully upgraded" the log says "Database is OJS ... Starting." and
    the journal serves.
-8. **Check** the journal: home page, archive, an article and its PDF, the
+8. **Check** the journal: `$DC exec -T -u www-data ojs php tools/upgrade.php
+   check` (both versions new), home page, archive, an article and its PDF, the
    stylesheet, sign-in, the wpojs API (`$DC exec -T ojs curl -s
    http://localhost/index.php/<journal>/api/v1/wpojs/ping`), and no `PHP
    Fatal` in `$DC logs ojs`. Then `scripts/monitoring/content-check.sh
@@ -138,18 +166,45 @@ echo "$IMG | $VOL | $OLD | $BK"
 ## Rolling back
 
 Code and database go back together, never one alone. With `DC`, `IMG`,
-`VOL`, `OLD` and `BK` as they were set above:
+`VOL`, `OLD` and `BK` as they were set above, first prove both backups read
+back, because the next commands empty the volume:
+
+```bash
+gzip -t "$BK/ojs_data.tgz" && gzip -t "$BK/ojs-db.sql.gz" && echo "both backups readable"
+```
+
+Only if that prints "both backups readable":
 
 ```bash
 $DC stop ojs
-docker run --rm --entrypoint sh -v "$VOL":/v -v "$BK":/b:ro "$IMG:rollback" -c 'find /v -mindepth 1 -delete && tar xzf /b/ojs_data.tgz -C /v'
+docker run --rm --entrypoint sh -v "$VOL":/v -v "$BK":/b:ro "$IMG:rollback" -c 'tar tzf /b/ojs_data.tgz >/dev/null && find /v -mindepth 1 -delete && tar xzf /b/ojs_data.tgz -C /v'
 gunzip -c "$BK/ojs-db.sql.gz" | $DC exec -T ojs-db sh -c 'exec mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
 git checkout "$OLD"
 docker tag "$IMG:rollback" "$IMG:latest"
 $DC up -d --no-build --force-recreate ojs
+$DC exec -T -u www-data ojs php tools/upgrade.php check | grep version:     # both the old version
 ```
 
 The dump drops and recreates every table it holds. A table a release adds
 would stay behind, unused by the old code. The restored volume holds the old
 code with its own code id (or none), and the database the old version, so
 nothing syncs, the gate passes, and the old image starts as it did before.
+
+## Changing the database passwords
+
+The OJS database's passwords live in four places: the MariaDB accounts
+themselves, `.env`, the `ojs` container's environment (templated into
+`config.inc.php` at start), and the `ojs-db` container's environment. MariaDB
+reads `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD` only when it first creates
+its data, so changing `.env` changes no account, and a running container
+keeps the values it was started with.
+
+1. Change the account in MariaDB (`ALTER USER`), as root.
+2. Put the same value in `.env` (`OJS_DB_PASSWORD`, or
+   `OJS_DB_ROOT_PASSWORD` for root).
+3. Recreate **both** containers: `$DC up -d --force-recreate ojs-db ojs`.
+
+Skip `ojs-db` in step 3 and the journal works, but everything that reads the
+password from that container's environment fails: the monitors
+(`mariadb -p$MYSQL_PASSWORD`), and the backup and rollback commands above
+(`$MYSQL_ROOT_PASSWORD`).

@@ -29,28 +29,41 @@ VARS="$VARS "'$WPOJS_WP_MEMBER_URL $WPOJS_SUPPORT_EMAIL $OJS_ARCHIVE_MOVED_TO'
 # UI messages are stored in plugin_settings (DB), not config.inc.php.
 # See setup-ojs.sh for how instance-specific defaults are written.
 
-# Wait for the database to be ready before checking install status.
-# On server reboot, containers start simultaneously — OJS can beat the DB.
+# Wait for the database. Everything below reads it (installed or not, the
+# version gate), so OJS never starts without one: after two minutes the
+# container exits and Docker's restart policy starts it again. On a server
+# reboot, containers start together and OJS can beat the database.
+db() {
+  mysql --skip-ssl -N -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
+    -e "$1" 2>/dev/null
+}
 echo "[OJS] Waiting for database..."
-for i in $(seq 1 30); do
-  if mysql --skip-ssl -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
-      -e "SELECT 1" &>/dev/null; then
+for i in $(seq 1 60); do
+  if db "SELECT 1" >/dev/null; then
     echo "[OJS] Database ready."
     break
   fi
-  if [ "$i" = "30" ]; then
-    echo "[OJS] ERROR: Database not ready after 60s. Proceeding without install."
+  if [ "$i" = "60" ]; then
+    echo "[OJS] ERROR: no database after 120s. Exiting; Docker starts the container again." >&2
+    exit 1
   fi
   sleep 2
 done
 
-# Check the DATABASE to determine if OJS is already installed.
-# Don't trust the config file — it gets overwritten by the template on every start.
-NEEDS_INSTALL=true
-if mysql --skip-ssl -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
-    -e "SELECT 1 FROM journals LIMIT 1" &>/dev/null; then
-  NEEDS_INSTALL=false
-fi
+# Installed means the database has OJS's tables. Ask the database, not the
+# config file (re-templated on every start), and never conclude "not
+# installed" from a failed query: that would start Apache with
+# installed = Off and run the installer over a live journal.
+JOURNALS_TABLE=$(db "SELECT COUNT(*) FROM information_schema.tables
+                     WHERE table_schema = DATABASE() AND table_name = 'journals'") || JOURNALS_TABLE=""
+case "$JOURNALS_TABLE" in
+  0) NEEDS_INSTALL=true ;;
+  1) NEEDS_INSTALL=false ;;
+  *)
+    echo "[OJS] ERROR: could not read the database to tell whether OJS is installed. Exiting; Docker starts the container again." >&2
+    exit 1
+    ;;
+esac
 
 # --- Sync the OJS code from the image into the ojs_data volume ---
 # /var/www/html is a named volume, and Docker fills a named volume from the
@@ -63,6 +76,43 @@ fi
 # anything the image does not ship at the top level or as a plugin (a plugin
 # installed by hand, a site verification file). Everything else is the image's,
 # so a file edited by hand in the code tree is replaced by the next new image.
+# BEGIN code sync functions (docker/ojs/tests/code-sync.test.sh runs these)
+# What in DEST the sync leaves alone, one path per line, relative to DEST.
+code_sync_kept() {  # SRC DEST
+  local src=$1 dest=$2 entry mnt
+  printf '%s\n' /config.inc.php /cache/ /public/ /.ojs-code-id
+  # Mount points below DEST: never written into, never deleted. mountinfo
+  # writes a space as \040, which %b turns back.
+  awk -v d="$dest/" 'index($5, d) == 1 { print $5 }' /proc/self/mountinfo | while IFS= read -r mnt; do
+    printf '%b\n' "${mnt#"$dest"}"
+  done
+  for entry in "$dest"/* "$dest"/.[!.]* "$dest"/plugins/* "$dest"/plugins/*/*; do
+    [ -e "$entry" ] || continue
+    [ -e "$src${entry#"$dest"}" ] || printf '%s\n' "${entry#"$dest"}"
+  done
+}
+# An rsync filter rule that excludes PATH and nothing else. rsync reads *, ?
+# and [ as wildcards, and once a pattern holds one, \ as their escape: left
+# as it is, a kept "verify[1].html" would match nothing and be deleted, and a
+# kept "inde?.php" would also shelter index.php from the update.
+code_sync_rule() {  # PATH
+  case "$1" in
+    *[[*?]*) printf -- '- %s\n' "$(printf '%s' "$1" | sed 's/[][*?\\]/\\&/g')" ;;
+    *) printf -- '- %s\n' "$1" ;;
+  esac
+}
+# Copy SRC's code over DEST, keeping what code_sync_kept lists. rsync's
+# report goes to LOG.
+code_sync() {  # SRC DEST LOG
+  local src=$1 dest=$2 log=$3 filter path rc=0
+  filter=$(mktemp)
+  code_sync_kept "$src" "$dest" | sort -u | while IFS= read -r path; do code_sync_rule "$path"; done > "$filter"
+  rsync -a --delete --filter="merge $filter" --stats "$src/" "$dest/" > "$log" 2>&1 || rc=$?
+  rm -f "$filter"
+  return "$rc"
+}
+# END code sync functions
+
 CODE_SRC=/opt/ojs-code
 CODE_ID_MARK=/var/www/html/.ojs-code-id
 ojs_release() { sed -n 's:.*<release>\(.*\)</release>.*:\1:p' "$1/dbscripts/xml/version.xml" 2>/dev/null | head -1; }
@@ -71,29 +121,15 @@ if [ -d "$CODE_SRC" ] && [ -f /opt/ojs-code.id ]; then
   HAVE_ID=$(cat "$CODE_ID_MARK" 2>/dev/null || true)
   if [ "$WANT_ID" != "$HAVE_ID" ]; then
     echo "[OJS] Syncing OJS code into the volume: OJS $(ojs_release /var/www/html) -> $(ojs_release "$CODE_SRC") (code ${HAVE_ID:-none} -> $WANT_ID)"
-    SYNC_FILTER=$(mktemp)
+    echo "[OJS]   Kept as they are: $(code_sync_kept "$CODE_SRC" /var/www/html | sort -u | tr '\n' ' ')"
     SYNC_LOG=$(mktemp)
-    {
-      echo "- /config.inc.php"
-      echo "- /cache/"
-      echo "- /public/"
-      echo "- /.ojs-code-id"
-      # Mount points below /var/www/html: never written into, never deleted.
-      awk '$5 ~ "^/var/www/html/" { print "- " substr($5, length("/var/www/html") + 1) }' /proc/self/mountinfo
-      for entry in /var/www/html/* /var/www/html/.[!.]* /var/www/html/plugins/* /var/www/html/plugins/*/*; do
-        [ -e "$entry" ] || continue
-        rel=${entry#/var/www/html}
-        [ -e "$CODE_SRC$rel" ] || echo "- $rel"
-      done
-    } | sort -u > "$SYNC_FILTER"
-    echo "[OJS]   Kept as they are: $(sed 's/^- //' "$SYNC_FILTER" | tr '\n' ' ')"
-    if ! rsync -a --delete --filter="merge $SYNC_FILTER" --stats "$CODE_SRC/" /var/www/html/ > "$SYNC_LOG" 2>&1; then
+    if ! code_sync "$CODE_SRC" /var/www/html "$SYNC_LOG"; then
       cat "$SYNC_LOG" >&2
       echo "[OJS] ERROR: the code sync failed (above). The volume is part-synced; the next start tries again." >&2
       exit 1
     fi
     grep -E '^Number of (created|deleted|regular files transferred)' "$SYNC_LOG" | sed 's/^/[OJS]   /'
-    rm -f "$SYNC_FILTER" "$SYNC_LOG"
+    rm -f "$SYNC_LOG"
     # Compiled templates, LESS output and data caches were built from the old code
     find /var/www/html/cache -type f -delete 2>/dev/null || true
     echo "$WANT_ID" > "$CODE_ID_MARK"
@@ -164,9 +200,8 @@ chown -R www-data:www-data /var/www/html/cache 2>/dev/null || true
 # failed run is restored from backup, never retried. So this only waits, and
 # starts Apache and cron when the versions match.
 db_release() {
-  mysql --skip-ssl -N -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
-    -e "SELECT CONCAT_WS('.', major, minor, revision, build) FROM versions
-        WHERE product_type = 'core' AND product = 'ojs2' AND current = 1" 2>/dev/null
+  db "SELECT CONCAT_WS('.', major, minor, revision, build) FROM versions
+      WHERE product_type = 'core' AND product = 'ojs2' AND current = 1"
 }
 if [ "$NEEDS_INSTALL" = false ]; then
   CODE_RELEASE=$(ojs_release /var/www/html)
@@ -254,7 +289,9 @@ WRAPPER
 chmod +x /usr/local/bin/ojs-scheduler-heartbeat.sh
 echo "$CRON_LINE" | crontab -
 cron
-echo "[OJS] Cron started: $(crontab -l)"
+# The heartbeat URL is a credential: anyone holding it can report the job as
+# healthy. Log that it is set, never the URL.
+echo "[OJS] Cron started: $(crontab -l | sed -E 's#(BETTERSTACK_HB_OJS_CRON=)[^[:space:]]+#\1(set)#')"
 # Ping heartbeat on startup to prevent false alerts after container restart
 if [ -n "$BETTERSTACK_HB_OJS_CRON" ]; then
   curl -sf "$BETTERSTACK_HB_OJS_CRON" > /dev/null && echo "[OJS] Heartbeat pinged." || true
