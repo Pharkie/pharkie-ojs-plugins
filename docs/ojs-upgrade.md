@@ -1,0 +1,155 @@
+# Upgrading OJS
+
+OJS runs from PKP's official image, `pkpofficial/ojs`, pinned by tag and digest
+in [`docker/ojs/Dockerfile`](../docker/ojs/Dockerfile). An upgrade is four
+steps: change that line, build, recreate the container, upgrade the database.
+This page says how the new code reaches the server, what is kept, and how to
+run and undo an upgrade on a live box.
+
+## How the code reaches the volume
+
+`/var/www/html` is the named volume `ojs_data`. Docker copies an image's files
+into a named volume only when the volume is first created, so a new
+image tag would have left the old OJS running: the image changed and the code
+did not.
+
+The image now keeps its patched code a second time, in `/opt/ojs-code`, with an
+id in `/opt/ojs-code.id` (a hash of every file). At each start the entrypoint
+compares that id with the one the volume last received
+(`/var/www/html/.ojs-code-id`). When they differ it copies the code in with
+`rsync --delete`, empties `cache/`, and records the new id. A restart on the
+same image does nothing.
+
+The sync leaves alone:
+
+| Kept | Why |
+|---|---|
+| `config.inc.php` | Templated from `.env` on every start anyway |
+| `cache/` | Emptied after a sync, never copied |
+| `public/` | Uploaded journal and site images, stylesheets, profile pictures |
+| Anything mounted below `/var/www/html` | The bind-mounted plugins and API handlers. Read from `/proc/self/mountinfo`, so a new mount is covered without a change here |
+| Top-level entries the image does not ship | A site verification file, a hand-made `.htaccess` |
+| Plugin folders the image does not ship | A plugin installed through the Plugin Gallery or by hand, such as `crossrefReferenceLinking` |
+
+Everything else in the tree is the image's. **A core file edited by hand on the
+server is replaced at the next new image.** A change to OJS's own code belongs
+in [`docker/ojs/patches/`](../docker/ojs/patches/) (see ARCHITECTURE.md, "OJS
+core patches"). Each patch exits non-zero when its target has moved, so a
+release that breaks one fails the build, never the server.
+
+## The database gate
+
+New code over an old database must not serve pages or run scheduled tasks. So
+when the database's OJS version (`versions` table) differs from the code's
+(`dbscripts/xml/version.xml`), the entrypoint holds: Apache and cron do not
+start, and the log says what to run. It starts them, after emptying `cache/`,
+as soon as the versions match. The same gate stops old code running over a
+newer database after a half-done rollback.
+
+The upgrade itself is never run by the entrypoint. `tools/upgrade.php` changes
+the database for good and is not one transaction: a run that fails part-way is
+restored from the backup taken just before it, never retried. A container that
+retried it on every restart would do exactly the wrong thing. So it is run by
+hand, once, after the backups:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.staging.yml exec -u www-data ojs \
+  php -d memory_limit=2048M tools/upgrade.php upgrade
+```
+
+As `www-data`, so the files it writes stay writable by Apache.
+
+## Upgrading to a new release
+
+1. **Read the release notes** in the new image,
+   `docs/release-notes/README-3.5.0` (or the next series), for config changes,
+   and diff `config.TEMPLATE.inc.php` against
+   [`docker/ojs/config.inc.php.tmpl`](../docker/ojs/config.inc.php.tmpl).
+2. **Pin the new image** in the Dockerfile's `FROM`, tag and digest:
+   ```bash
+   docker pull --platform linux/amd64 pkpofficial/ojs:<tag>
+   docker image inspect --format '{{index .RepoDigests 0}}' pkpofficial/ojs:<tag>
+   ```
+3. **Build.** A patch that no longer applies, or PHP older than 8.3.36
+   (PHP2Shell), fails the build.
+4. **Rehearse locally** on a checkout of what the server runs now: bring it up
+   on the old image, then check out the new commit and follow the server steps
+   below against it.
+5. **On the server**: the steps below.
+
+## On the server
+
+Not with `scripts/infra/deploy.sh`: its setup step would meet OJS held at the
+gate. In `/opt/pharkie-ojs-plugins`, with these set in the shell first:
+
+```bash
+DC="docker compose -f docker-compose.yml -f docker-compose.staging.yml"
+CID=$($DC ps -aq ojs)
+IMG=$(docker inspect --format '{{.Config.Image}}' "$CID")
+VOL=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Name}}{{end}}{{end}}' "$CID")
+OLD=$(git rev-parse HEAD)
+BK=/opt/backups/ojs/upgrade-$(date +%Y%m%d)
+echo "$IMG | $VOL | $OLD | $BK"
+```
+
+1. **Look first**, while OJS serves:
+   - `$DC exec -T ojs php tools/upgrade.php check`: the code and database
+     versions, which should match.
+   - `grep -c '^OJS_APP_KEY=.' .env` prints 1 (never print the key). Without
+     it every start writes a new key, and everyone is signed out.
+   - `df -h / /var/lib/docker`: room for the new image (about 3 GB) and the
+     backups.
+   - `git fetch && git diff --stat HEAD <commit> -- plugins/ api/`: plugin
+     code changes arrive with the checkout and are served at once, because
+     they are bind-mounted.
+2. **Tag the running image for rollback**, by the ID the container runs, so
+   it is the old image even after a build:
+   `docker tag "$(docker inspect --format '{{.Image}}' "$CID")" "$IMG:rollback"`.
+3. **Check out, take the inventory, and build** while the old container
+   still serves: `git checkout <commit>`, then
+   `scripts/ojs/volume-inventory.sh`, then `$DC build ojs`. The inventory
+   lists what the sync will replace, delete and keep. A replaced or deleted
+   file you did not expect is a hand change on the server: make it a patch,
+   or let it go. The tar in step 5 keeps it either way.
+4. **Pause the URL monitors** from a workstation:
+   `scripts/monitoring/maintenance-window.sh --pause`.
+5. **Stop OJS and back up.** The journal is down from here.
+   ```bash
+   $DC stop ojs
+   install -d -m 700 "$BK"
+   $DC exec -T ojs-db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' | gzip > "$BK/ojs-db.sql.gz"
+   zcat "$BK/ojs-db.sql.gz" | tail -1     # "-- Dump completed on ..."
+   docker run --rm --entrypoint tar -v "$VOL":/v:ro -v "$BK":/b "$IMG:rollback" czf /b/ojs_data.tgz -C /v .
+   ```
+6. **Recreate**: `$DC up -d ojs`, then `$DC logs -f ojs` until it says
+   "Holding Apache and cron". The sync lines come first.
+7. **Upgrade the database**: `$DC exec -T -u www-data ojs php tools/upgrade.php
+   check`, then the upgrade command above. Within five seconds of
+   "Successfully upgraded" the log says "Database is OJS ... Starting." and
+   the journal serves.
+8. **Check** the journal: home page, archive, an article and its PDF, the
+   stylesheet, sign-in, the wpojs API (`$DC exec -T ojs curl -s
+   http://localhost/index.php/<journal>/api/v1/wpojs/ping`), and no `PHP
+   Fatal` in `$DC logs ojs`. Then `scripts/monitoring/content-check.sh
+   --host=<host>` and `maintenance-window.sh --resume`.
+9. **Later**, once the journal has run a few days without trouble:
+   `rm -r "$BK"` and `docker image rm "$IMG:rollback"`.
+
+## Rolling back
+
+Code and database go back together, never one alone. With `DC`, `IMG`,
+`VOL`, `OLD` and `BK` as they were set above:
+
+```bash
+$DC stop ojs
+docker run --rm --entrypoint sh -v "$VOL":/v -v "$BK":/b:ro "$IMG:rollback" -c 'find /v -mindepth 1 -delete && tar xzf /b/ojs_data.tgz -C /v'
+gunzip -c "$BK/ojs-db.sql.gz" | $DC exec -T ojs-db sh -c 'exec mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+git checkout "$OLD"
+docker tag "$IMG:rollback" "$IMG:latest"
+$DC up -d --no-build --force-recreate ojs
+```
+
+The dump drops and recreates every table it holds. A table a release adds
+would stay behind, unused by the old code. The restored volume holds the old
+code with its own code id (or none), and the database the old version, so
+nothing syncs, the gate passes, and the old image starts as it did before.

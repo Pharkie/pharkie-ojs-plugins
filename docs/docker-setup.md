@@ -141,14 +141,14 @@ This handles everything in one shot:
 
 **Why all three steps matter:** OJS has state in three places — the database, the code volume (`ojs_data`), and `config.inc.php` (inside `ojs_data`). If any one of these is stale, the install will fail. The reset script handles all three.
 
-**Changing OJS image version:** Docker does not update named volumes when you change image tags. If you change the OJS image in `docker-compose.yml`, you **must** run `./scripts/ojs/reset-ojs.sh` — otherwise the old code stays in the volume and you get a version mismatch.
+**Changing OJS image version:** see [Upgrading OJS](ojs-upgrade.md). Docker does not update a named volume when the image changes, so the entrypoint copies the image's code into `ojs_data` itself, keeping `public/`, the config and the mounted plugins, and then holds Apache until `tools/upgrade.php upgrade` has brought the database to the same version. No reset needed.
 
 ## Architecture
 
 | Service | Image / Build | App version | Notes |
 |---------|---------------|-------------|-------|
 | WordPress | Custom `docker/wp/Dockerfile` (from `php:8.2.35-apache-trixie`) | WP 6.9.1 (Bedrock), PHP 8.2.35 | Composer-managed deps. Base pinned to the patch release so a rebuild cannot reuse a cached older PHP |
-| OJS | Custom `docker/ojs/Dockerfile` (from `pkpofficial/ojs:3_5_0-3`) | OJS 3.5.0.3, PHP 8.3.36 | Adds envsubst + mariadb client. Replaces PKP's PHP 8.3.29 with 8.3.36 (PHP2Shell fix; PKP has no patched image), built from `php:8.3.36-apache-trixie` with the same extensions. Drop the `php-patched` stage once PKP ships one |
+| OJS | Custom `docker/ojs/Dockerfile` (from `pkpofficial/ojs:3_5_0-7`, pinned by digest) | OJS 3.5.0.7 LTS, PHP 8.3.37 | Adds envsubst, the mariadb client and rsync; applies the core patches; keeps a copy of the code for the volume sync ([Upgrading OJS](ojs-upgrade.md)). The build refuses PHP older than 8.3.36 (PHP2Shell) |
 | MariaDB (both) | `mariadb:10.11` | 10.11 | — |
 
 Do not use Docker tag `3_5_0-2` — it has a [known install bug](https://github.com/pkp/pkp-lib/issues/12144).

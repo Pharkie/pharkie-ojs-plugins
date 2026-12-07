@@ -26,6 +26,10 @@ $php = str_replace(
     'private const DEFAULT_RECOMMENDATION_COUNT = 6;',
     $php
 );
+if (strpos($php, 'private const DEFAULT_RECOMMENDATION_COUNT = 6;') === false) {
+    fwrite(STDERR, "recommend-by-similarity patch: the count constant is gone from $phpFile. Review the patch against this OJS release.\n");
+    exit(1);
+}
 file_put_contents($phpFile, $php);
 echo "recommend-by-similarity patch: PHP patched (count=6)\n";
 
@@ -68,5 +72,12 @@ $newTpl = <<<'TPL'
 {/if}
 TPL;
 
+// Overwrite only the upstream template this one was written against (or our
+// own, on a later run). Any other means upstream changed it: review first.
+$current = @file_get_contents($tplFile);
+if ($current !== $newTpl && ($current === false || hash('sha256', $current) !== 'ec9598467162037d2132a0198a320f4062da5b23797dd1d4bc68a4c1810b51f1')) {
+    fwrite(STDERR, "recommend-by-similarity patch: $tplFile is not the template this patch replaces. Review the patch against this OJS release.\n");
+    exit(1);
+}
 file_put_contents($tplFile, $newTpl);
 echo "recommend-by-similarity patch: template patched\n";

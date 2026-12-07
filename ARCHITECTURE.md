@@ -61,8 +61,8 @@ OJS ships with built-in plugins and behaviours that sometimes need modification.
 **How it works:**
 1. Patch scripts live in `docker/ojs/patches/` — each is a self-contained PHP file that modifies OJS source files in place (via `str_replace` or `file_put_contents`).
 2. The Dockerfile copies them to `/opt/ojs-patches/` and runs them at build time.
-3. **Critically**, `entrypoint.sh` also runs all patches on every container start — because the `/var/www/html` volume overlays the Docker image, so build-time patches are lost.
-4. All patches must be **idempotent** (`str_replace` is a no-op if the needle is already replaced; `file_put_contents` overwrites the whole file).
+3. The patched code reaches the `/var/www/html` volume through the entrypoint's code sync ([Upgrading OJS](docs/ojs-upgrade.md)). `entrypoint.sh` also runs every patch at start, where they report "already applied"; a miss there is logged as an error, not fatal.
+4. All patches must be **idempotent** (`str_replace` is a no-op if the needle is already replaced; `file_put_contents` overwrites the whole file), and must **fail loudly**: a patch whose target is missing or changed exits non-zero, which fails the build. A whole-file overwrite checks the file's sha256 against the upstream file it was written for.
 5. Each patch has a docblock explaining what it changes and why.
 
 **When to use a patch vs other approaches:**
@@ -78,6 +78,7 @@ OJS ships with built-in plugins and behaviours that sometimes need modification.
 | `recommend-by-similarity.php` | "Related articles" — 6 items, no pagination, title-first layout, simplified search link |
 | `citation-style-dropdown.php` | Replaces custom citation format dropdown with native `<select>` — shows current format, standard UX |
 | `recommend-by-author.php` | "Articles by the same author(s)" — 6 items, no pagination, title-first layout, no journal/issue links |
+| `editorial-history-locale.php` | Editorial History page wording ("Editorial History", "past and present editors"); was a `sed` in `setup-ojs.sh` |
 
 **To apply a patch to a running dev container** (without rebuilding):
 ```bash

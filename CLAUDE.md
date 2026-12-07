@@ -14,6 +14,7 @@ WordPress ↔ OJS integration. WP manages memberships via WooCommerce Subscripti
 - [`docs/wp-integration.md`](docs/wp-integration.md) — WP membership stack, hooks, code patterns
 - [`docs/discovery.md`](docs/discovery.md) — decision trail: what was tried, eliminated, and why
 - [`docs/docker-setup.md`](docs/docker-setup.md) — Docker dev environment
+- [`docs/ojs-upgrade.md`](docs/ojs-upgrade.md) — upgrading OJS: how new code reaches the `ojs_data` volume, the database gate, server steps and rollback
 - [`docs/non-docker-setup.md`](docs/non-docker-setup.md) — non-Docker plugin installation
 - [`private/docs/monitoring.md`](private/docs/monitoring.md) — Better Stack monitors, heartbeats, GitHub Actions workflows, troubleshooting. **The account is capped at 10 monitors and all 10 are used** — two journal checks (OJS Login Page, OJS Index Redirect) were lost to that cap, and Harbour cut-over will hit it again.
 - [`private/docs/incidents.md`](private/docs/incidents.md) — live incident log (SEA-specific details; generic post-mortems go in the issues log)
