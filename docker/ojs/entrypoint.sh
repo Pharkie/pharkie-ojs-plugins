@@ -33,37 +33,42 @@ VARS="$VARS "'$WPOJS_WP_MEMBER_URL $WPOJS_SUPPORT_EMAIL $OJS_ARCHIVE_MOVED_TO'
 # version gate), so OJS never starts without one: after two minutes the
 # container exits and Docker's restart policy starts it again. On a server
 # reboot, containers start together and OJS can beat the database.
-db() {
-  mysql --skip-ssl -N -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
-    -e "$1" 2>/dev/null
+db_raw() {
+  mysql --skip-ssl --connect-timeout=5 -N -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
+    -e "$1"
 }
+db() { db_raw "$1" 2>/dev/null; }
 echo "[OJS] Waiting for database..."
-for i in $(seq 1 60); do
-  if db "SELECT 1" >/dev/null; then
-    echo "[OJS] Database ready."
-    break
-  fi
-  if [ "$i" = "60" ]; then
-    echo "[OJS] ERROR: no database after 120s. Exiting; Docker starts the container again." >&2
+DB_WAIT_UNTIL=$((SECONDS + 120))
+until DB_ERR=$(db_raw "SELECT 1" 2>&1 >/dev/null); do
+  if [ "$SECONDS" -ge "$DB_WAIT_UNTIL" ]; then
+    echo "[OJS] ERROR: no database after 120s. The last error: $(printf '%s\n' "$DB_ERR" | grep -iv warning | tail -1)" >&2
+    echo "[OJS] Exiting; Docker starts the container again." >&2
     exit 1
   fi
   sleep 2
 done
+echo "[OJS] Database ready."
 
-# Installed means the database has OJS's tables. Ask the database, not the
-# config file (re-templated on every start), and never conclude "not
-# installed" from a failed query: that would start Apache with
-# installed = Off and run the installer over a live journal.
-JOURNALS_TABLE=$(db "SELECT COUNT(*) FROM information_schema.tables
-                     WHERE table_schema = DATABASE() AND table_name = 'journals'") || JOURNALS_TABLE=""
-case "$JOURNALS_TABLE" in
-  0) NEEDS_INSTALL=true ;;
-  1) NEEDS_INSTALL=false ;;
-  *)
-    echo "[OJS] ERROR: could not read the database to tell whether OJS is installed. Exiting; Docker starts the container again." >&2
-    exit 1
-    ;;
-esac
+# Installed means the database holds OJS's tables. Ask the database, not the
+# config file (re-templated on every start). Install only into a database
+# with no tables at all: never after a failed query, and never into one that
+# has tables but no journals table (part-restored, or not OJS's). Either
+# would start Apache with installed = Off and run the installer over it.
+DB_TABLES=$(db "SELECT COUNT(*), COALESCE(SUM(table_name = 'journals'), 0)
+                FROM information_schema.tables WHERE table_schema = DATABASE()") || DB_TABLES=""
+read -r DB_TABLE_COUNT DB_HAS_JOURNALS <<< "$DB_TABLES" || true
+if [ "${DB_HAS_JOURNALS:-}" = 1 ]; then
+  NEEDS_INSTALL=false
+elif [ "${DB_TABLE_COUNT:-}" = 0 ]; then
+  NEEDS_INSTALL=true
+elif [ -z "$DB_TABLES" ]; then
+  echo "[OJS] ERROR: could not read the database to tell whether OJS is installed. Exiting; Docker starts the container again." >&2
+  exit 1
+else
+  echo "[OJS] ERROR: the database holds tables ($DB_TABLE_COUNT) but no journals table: part-restored, or not OJS's. Not installing over it. Exiting." >&2
+  exit 1
+fi
 
 # --- Sync the OJS code from the image into the ojs_data volume ---
 # /var/www/html is a named volume, and Docker fills a named volume from the
@@ -86,9 +91,10 @@ code_sync_kept() {  # SRC DEST
   awk -v d="$dest/" 'index($5, d) == 1 { print $5 }' /proc/self/mountinfo | while IFS= read -r mnt; do
     printf '%b\n' "${mnt#"$dest"}"
   done
+  # A symlink counts even when it points nowhere.
   for entry in "$dest"/* "$dest"/.[!.]* "$dest"/plugins/* "$dest"/plugins/*/*; do
-    [ -e "$entry" ] || continue
-    [ -e "$src${entry#"$dest"}" ] || printf '%s\n' "${entry#"$dest"}"
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    [ -e "$src${entry#"$dest"}" ] || [ -L "$src${entry#"$dest"}" ] || printf '%s\n' "${entry#"$dest"}"
   done
 }
 # An rsync filter rule that excludes PATH and nothing else. rsync reads *, ?
@@ -229,7 +235,7 @@ fi
 if [ "$NEEDS_INSTALL" = true ]; then
   (
     echo "[OJS] Waiting for Apache to start..."
-    for i in $(seq 1 30); do
+    for _ in $(seq 1 30); do
       if curl -sf -o /dev/null http://localhost:80/index/en/install 2>/dev/null; then
         break
       fi

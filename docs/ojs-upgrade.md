@@ -112,7 +112,7 @@ CID=$($DC ps -aq ojs)
 IMG=$(docker inspect --format '{{.Config.Image}}' "$CID")
 VOL=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Name}}{{end}}{{end}}' "$CID")
 OLD=$(git rev-parse HEAD)
-BK=/opt/backups/ojs/upgrade-$(date +%Y%m%d)
+BK=/opt/backups/ojs/upgrade-$(date +%Y%m%d-%H%M%S)
 echo "$IMG | $VOL | $OLD | $BK"
 ```
 
@@ -140,14 +140,20 @@ echo "$IMG | $VOL | $OLD | $BK"
 5. **Stop OJS and back up.** The journal is down from here.
    ```bash
    $DC stop ojs
-   install -d -m 700 "$BK"
-   $DC exec -T ojs-db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' | gzip > "$BK/ojs-db.sql.gz"
-   zcat "$BK/ojs-db.sql.gz" | tail -1     # "-- Dump completed on ..."
-   docker run --rm --entrypoint tar -v "$VOL":/v:ro -v "$BK":/b "$IMG:rollback" czf /b/ojs_data.tgz -C /v .
-   gzip -t "$BK/ojs-db.sql.gz" && gzip -t "$BK/ojs_data.tgz" && echo "both backups readable"
+   mkdir -m 700 "$BK" \
+     && ( set -o pipefail; $DC exec -T ojs-db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' | gzip > "$BK/ojs-db.sql.gz" ) \
+     && docker run --rm --entrypoint tar -v "$VOL":/v:ro -v "$BK":/b "$IMG:rollback" czf /b/ojs_data.tgz -C /v . \
+     && gzip -t "$BK/ojs-db.sql.gz" && gzip -dc "$BK/ojs-db.sql.gz" | tail -1 | grep -q 'Dump completed' \
+     && gzip -t "$BK/ojs_data.tgz" && echo "both backups readable"
    ```
-   Go on only if the last line prints "both backups readable". If it does
-   not, `$DC start ojs` brings the old journal back while you find out why.
+   Go on only if it prints "both backups readable". Each step runs only if
+   the one before it worked: `mkdir` refuses a `$BK` that already exists, so
+   a second run never writes over the first run's backups; the dump fails if
+   `mariadb-dump` does, not only if `gzip` does; and a dump that stopped
+   early has no "Dump completed" line at its end. If it does not print, `$DC
+   start ojs` brings the old journal back while you find out why; to try
+   again, set `BK` afresh (`BK=/opt/backups/ojs/upgrade-$(date
+   +%Y%m%d-%H%M%S)`).
 6. **Recreate**: `$DC up -d ojs`, then `$DC logs -f ojs` until it says
    "Holding Apache and cron". The sync lines come first.
 7. **Upgrade the database**: `$DC exec -T -u www-data ojs php tools/upgrade.php
@@ -167,23 +173,29 @@ echo "$IMG | $VOL | $OLD | $BK"
 
 Code and database go back together, never one alone. With `DC`, `IMG`,
 `VOL`, `OLD` and `BK` as they were set above, first prove both backups read
-back, because the next commands empty the volume:
+back to their end, because the next commands empty the volume:
 
 ```bash
-gzip -t "$BK/ojs_data.tgz" && gzip -t "$BK/ojs-db.sql.gz" && echo "both backups readable"
+gzip -t "$BK/ojs-db.sql.gz" && gzip -dc "$BK/ojs-db.sql.gz" | tail -1 | grep -q 'Dump completed' \
+  && gzip -t "$BK/ojs_data.tgz" && echo "both backups readable"
 ```
 
 Only if that prints "both backups readable":
 
 ```bash
-$DC stop ojs
-docker run --rm --entrypoint sh -v "$VOL":/v -v "$BK":/b:ro "$IMG:rollback" -c 'tar tzf /b/ojs_data.tgz >/dev/null && find /v -mindepth 1 -delete && tar xzf /b/ojs_data.tgz -C /v'
-gunzip -c "$BK/ojs-db.sql.gz" | $DC exec -T ojs-db sh -c 'exec mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
-git checkout "$OLD"
-docker tag "$IMG:rollback" "$IMG:latest"
-$DC up -d --no-build --force-recreate ojs
+$DC stop ojs \
+  && docker run --rm --entrypoint sh -v "$VOL":/v -v "$BK":/b:ro "$IMG:rollback" -c 'tar tzf /b/ojs_data.tgz >/dev/null && find /v -mindepth 1 -delete && tar xzf /b/ojs_data.tgz -C /v' \
+  && ( set -o pipefail; gunzip -c "$BK/ojs-db.sql.gz" | $DC exec -T ojs-db sh -c 'exec mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' ) \
+  && git checkout "$OLD" \
+  && docker tag "$IMG:rollback" "$IMG:latest" \
+  && $DC up -d --no-build --force-recreate ojs \
+  && echo "rolled back"
 $DC exec -T -u www-data ojs php tools/upgrade.php check | grep version:     # both the old version
 ```
+
+Each step runs only if the one before it worked, so code and database go
+back together or OJS stays stopped. If it stops short of "rolled back", fix
+what failed and run the same block again: every step in it can be repeated.
 
 The dump drops and recreates every table it holds. A table a release adds
 would stay behind, unused by the old code. The restored volume holds the old

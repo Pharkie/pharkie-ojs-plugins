@@ -52,6 +52,7 @@ put "$DEST/both\\[x].txt" kept
 put "$DEST/plugins/generic/byhand/version.xml" kept
 put "$DEST/plugins/generic/by[hand]/version.xml" kept
 put "$DEST/plugins/custom/tool/version.xml" kept
+ln -s /nowhere "$DEST/dangling-link"
 
 pass=0 fail=0
 is() {  # PATH EXPECTED
@@ -88,6 +89,7 @@ is "both\\[x].txt" kept
 is plugins/generic/byhand/version.xml kept
 is "plugins/generic/by[hand]/version.xml" kept
 is plugins/custom/tool/version.xml kept
+if [ -L "$DEST/dangling-link" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: dangling-link (a symlink to nothing) should have been kept"; fi
 
 echo "code sync: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
