@@ -17,6 +17,10 @@
 
 $file = '/var/www/html/lib/pkp/classes/xslt/XMLTypeDescription.php';
 $code = file_get_contents($file);
+if ($code === false) {
+    fwrite(STDERR, "skip-remote-schema-validation: cannot read $file\n");
+    exit(1);
+}
 
 $old = <<<'OLD'
             case self::XML_TYPE_DESCRIPTION_VALIDATE_SCHEMA:
@@ -43,5 +47,7 @@ if (strpos($code, $old) !== false) {
 } elseif (strpos($code, 'PATCH: Skip remote schema validation') !== false) {
     echo "Patch already applied\n";
 } else {
-    echo "WARNING: target string not found, skipping\n";
+    // A miss must stop the build: this OJS changed the code the patch targets.
+    fwrite(STDERR, "skip-remote-schema-validation: target not found in $file. Review the patch against this OJS release.\n");
+    exit(1);
 }

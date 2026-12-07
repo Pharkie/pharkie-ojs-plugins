@@ -461,12 +461,9 @@ $MARIADB -e "INSERT INTO journal_settings (journal_id, locale, setting_name, set
   VALUES ($JOURNAL_ID_META, '', 'masthead', '1')
   ON DUPLICATE KEY UPDATE setting_value='1';"
 
-# Fix OJS locale strings for editorial history page
-LOCALE_FILE="/var/www/html/lib/pkp/locale/en/common.po"
-sed -i 's/^msgstr "Editorial History Page"$/msgstr "Editorial History"/' "$LOCALE_FILE"
-sed -i 's/^msgstr "This section lists past contributors."$/msgstr "This section lists past and present editors."/' "$LOCALE_FILE"
-# Clear OJS locale cache so changes take effect
-rm -f /var/www/html/cache/opcache/*.php
+# The editorial history page's wording is a core patch now
+# (docker/ojs/patches/editorial-history-locale.php): an edit here was lost
+# whenever new OJS code reached the volume.
 
 # Note: OJS creates multiple user groups with role_id=16 ("Journal editor",
 # "Production editor", etc). We use the standard "Journal editor" name as-is.

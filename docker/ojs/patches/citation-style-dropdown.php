@@ -51,6 +51,18 @@ $newTpl = <<<'TPL'
 {/if}
 TPL;
 
+// Overwrite only the upstream file this one was written against (or our own,
+// on a later run). Any other means upstream changed it: review first.
+function citationPatchGuard(string $file, string $new, string $upstreamSha): void
+{
+    $current = @file_get_contents($file);
+    if ($current !== $new && ($current === false || hash('sha256', $current) !== $upstreamSha)) {
+        fwrite(STDERR, "citation-style-dropdown patch: $file is not the file this patch replaces. Review the patch against this OJS release.\n");
+        exit(1);
+    }
+}
+
+citationPatchGuard($tplFile, $newTpl, 'cf87322983ebff6efef131ffe9d5d7611238c2d4f841113700f6c6025063874e');
 file_put_contents($tplFile, $newTpl);
 echo "citation-style-dropdown patch: template patched\n";
 
@@ -83,5 +95,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 JS;
 
+citationPatchGuard($jsFile, $newJs, 'd0bcefd8b726142b1479e43ac248f311ee188b752c1ecff6fa06f597c9baac69');
 file_put_contents($jsFile, $newJs);
 echo "citation-style-dropdown patch: JS patched\n";

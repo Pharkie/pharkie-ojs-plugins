@@ -25,6 +25,10 @@ $php = str_replace(
     'public const RECOMMEND_BY_AUTHOR_PLUGIN_COUNT = 6;',
     $php
 );
+if (strpos($php, 'public const RECOMMEND_BY_AUTHOR_PLUGIN_COUNT = 6;') === false) {
+    fwrite(STDERR, "recommend-by-author patch: the count constant is gone from $phpFile. Review the patch against this OJS release.\n");
+    exit(1);
+}
 file_put_contents($phpFile, $php);
 echo "recommend-by-author patch: PHP patched (count=6)\n";
 
@@ -65,5 +69,12 @@ $newTpl = <<<'TPL'
 {/if}
 TPL;
 
+// Overwrite only the upstream template this one was written against (or our
+// own, on a later run). Any other means upstream changed it: review first.
+$current = @file_get_contents($tplFile);
+if ($current !== $newTpl && ($current === false || hash('sha256', $current) !== 'c329ac26b8222b2fef69252f4289c0f506d5fbe857ac7c0c7a10c8b4c718b726')) {
+    fwrite(STDERR, "recommend-by-author patch: $tplFile is not the template this patch replaces. Review the patch against this OJS release.\n");
+    exit(1);
+}
 file_put_contents($tplFile, $newTpl);
 echo "recommend-by-author patch: template patched\n";
