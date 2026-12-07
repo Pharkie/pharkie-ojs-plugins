@@ -99,18 +99,18 @@ echo "$IMG | $VOL | $OLD | $BK"
      it every start writes a new key, and everyone is signed out.
    - `df -h / /var/lib/docker`: room for the new image (about 3 GB) and the
      backups.
-   - `scripts/ojs/volume-inventory.sh`: what the sync will replace, delete
-     and keep. A replaced or deleted file you did not expect is a hand change
-     on the server: make it a patch, or let it go. The tar below keeps it
-     either way.
    - `git fetch && git diff --stat HEAD <commit> -- plugins/ api/`: plugin
      code changes arrive with the checkout and are served at once, because
      they are bind-mounted.
 2. **Tag the running image for rollback**, by the ID the container runs, so
    it is the old image even after a build:
    `docker tag "$(docker inspect --format '{{.Image}}' "$CID")" "$IMG:rollback"`.
-3. **Check out and build** while the old container still serves:
-   `git checkout <commit> && $DC build ojs`.
+3. **Check out, take the inventory, and build** while the old container
+   still serves: `git checkout <commit>`, then
+   `scripts/ojs/volume-inventory.sh`, then `$DC build ojs`. The inventory
+   lists what the sync will replace, delete and keep. A replaced or deleted
+   file you did not expect is a hand change on the server: make it a patch,
+   or let it go. The tar in step 5 keeps it either way.
 4. **Pause the URL monitors** from a workstation:
    `scripts/monitoring/maintenance-window.sh --pause`.
 5. **Stop OJS and back up.** The journal is down from here.
