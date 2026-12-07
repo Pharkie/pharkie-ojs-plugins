@@ -18,6 +18,10 @@
 
 $file = '/var/www/html/plugins/generic/crossref/CrossrefExportPlugin.php';
 $code = file_get_contents($file);
+if ($code === false) {
+    fwrite(STDERR, "crossref-error-details: cannot read $file\n");
+    exit(1);
+}
 $changed = false;
 
 // --- Fix 1: Capture $msgSave on success-with-failures path ---
@@ -39,7 +43,9 @@ if (strpos($code, $needle1) !== false) {
 } elseif (strpos($code, 'Crossref deposit failure') !== false) {
     echo "Fix 1: already applied\n";
 } else {
-    echo "Fix 1: WARNING - target string not found, skipping\n";
+    // A miss must stop the build: this OJS changed the code the fix targets.
+    fwrite(STDERR, "crossref-error-details: Fix 1 target not found in $file. Review the patch against this OJS release.\n");
+    exit(1);
 }
 
 // --- Fix 2: Write to doi_settings directly in updateDepositStatus ---
@@ -86,7 +92,8 @@ if (strpos($code, $needle2) !== false) {
 } elseif (strpos($code, 'PATCH: Write error/success') !== false) {
     echo "Fix 2: already applied\n";
 } else {
-    echo "Fix 2: WARNING - target string not found, skipping\n";
+    fwrite(STDERR, "crossref-error-details: Fix 2 target not found in $file. Review the patch against this OJS release.\n");
+    exit(1);
 }
 
 if ($changed) {

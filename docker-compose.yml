@@ -92,7 +92,7 @@ services:
   ojs:
     build:
       context: .
-      dockerfile: docker/ojs/Dockerfile  # Extends pkpofficial/ojs:3_5_0-3 — adds gettext for envsubst
+      dockerfile: docker/ojs/Dockerfile  # Extends pkpofficial/ojs:3_5_0-7 (docs/ojs-upgrade.md)
     platform: linux/amd64  # OJS base image is amd64 only
     restart: unless-stopped
     security_opt:

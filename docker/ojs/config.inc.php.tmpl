@@ -10,6 +10,12 @@
 app_key = ${OJS_APP_KEY}
 installed = Off
 base_url = "${OJS_BASE_URL}"
+
+; Exact host names only: an empty list trusts any Host or X-Forwarded-Host.
+; Before 3.5.0-6 OJS pasted the host into its stylesheet unescaped
+; (CVE-2025-67891); kept as a second line of defence. Set by entrypoint.sh
+; from OJS_BASE_URL.
+allowed_hosts = '${OJS_ALLOWED_HOSTS}'
 restful_urls = On
 session_cookie_name = OJSSID
 session_lifetime = 30

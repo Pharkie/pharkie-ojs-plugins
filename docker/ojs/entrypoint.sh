@@ -12,9 +12,17 @@ if [ -z "$OJS_APP_KEY" ]; then
   export OJS_APP_KEY=$(head -c 32 /dev/urandom | base64 | tr -d '/+=' | head -c 32)
 fi
 
+# allowed_hosts: the base URL's host, plus the names the box's own checks use
+# (monitor-safe.sh and setup.sh call http://localhost:80 and http://ojs:80; the
+# published port is localhost:8081). Never empty (CVE-2025-67891).
+if [ -z "${OJS_ALLOWED_HOSTS:-}" ]; then
+  OJS_HOST=$(printf '%s' "$OJS_BASE_URL" | sed -E 's#^[a-zA-Z]+://([^/:]+).*#\1#')
+  export OJS_ALLOWED_HOSTS="[\"$OJS_HOST\", \"localhost\", \"localhost:8081\", \"ojs\"]"
+fi
+
 # Only the variables we actually use in the template — envsubst replaces ALL ${} by
 # default, which blanks out anything not in the environment.
-VARS='$OJS_APP_KEY $OJS_BASE_URL $OJS_TIMEZONE $OJS_DB_HOST $OJS_DB_USER $OJS_DB_PASSWORD $OJS_DB_NAME'
+VARS='$OJS_APP_KEY $OJS_BASE_URL $OJS_ALLOWED_HOSTS $OJS_TIMEZONE $OJS_DB_HOST $OJS_DB_USER $OJS_DB_PASSWORD $OJS_DB_NAME'
 VARS="$VARS "'$OJS_API_KEY_SECRET $OJS_MAIL_FROM $OJS_SMTP_ENABLED $OJS_SMTP_HOST'
 VARS="$VARS "'$OJS_SMTP_PORT $OJS_SMTP_AUTH $OJS_SMTP_USER $OJS_SMTP_PASSWORD $WPOJS_ALLOWED_IPS'
 VARS="$VARS "'$WPOJS_WP_MEMBER_URL $WPOJS_SUPPORT_EMAIL $OJS_ARCHIVE_MOVED_TO'
@@ -44,6 +52,57 @@ if mysql --skip-ssl -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$O
   NEEDS_INSTALL=false
 fi
 
+# --- Sync the OJS code from the image into the ojs_data volume ---
+# /var/www/html is a named volume, and Docker fills a named volume from the
+# image only when the volume is created: a new image alone leaves the old OJS
+# running. The image keeps its patched code in /opt/ojs-code (Dockerfile), and
+# this copies it in whenever the image's code id differs from the one the
+# volume last received. Left alone: config.inc.php (templated below), cache/
+# (emptied after a sync), public/ (uploaded logos, images, CSS), everything
+# mounted below /var/www/html (the bind-mounted plugins and API handlers), and
+# anything the image does not ship at the top level or as a plugin (a plugin
+# installed by hand, a site verification file). Everything else is the image's,
+# so a file edited by hand in the code tree is replaced by the next new image.
+CODE_SRC=/opt/ojs-code
+CODE_ID_MARK=/var/www/html/.ojs-code-id
+ojs_release() { sed -n 's:.*<release>\(.*\)</release>.*:\1:p' "$1/dbscripts/xml/version.xml" 2>/dev/null | head -1; }
+if [ -d "$CODE_SRC" ] && [ -f /opt/ojs-code.id ]; then
+  WANT_ID=$(cat /opt/ojs-code.id)
+  HAVE_ID=$(cat "$CODE_ID_MARK" 2>/dev/null || true)
+  if [ "$WANT_ID" != "$HAVE_ID" ]; then
+    echo "[OJS] Syncing OJS code into the volume: OJS $(ojs_release /var/www/html) -> $(ojs_release "$CODE_SRC") (code ${HAVE_ID:-none} -> $WANT_ID)"
+    SYNC_FILTER=$(mktemp)
+    SYNC_LOG=$(mktemp)
+    {
+      echo "- /config.inc.php"
+      echo "- /cache/"
+      echo "- /public/"
+      echo "- /.ojs-code-id"
+      # Mount points below /var/www/html: never written into, never deleted.
+      awk '$5 ~ "^/var/www/html/" { print "- " substr($5, length("/var/www/html") + 1) }' /proc/self/mountinfo
+      for entry in /var/www/html/* /var/www/html/.[!.]* /var/www/html/plugins/* /var/www/html/plugins/*/*; do
+        [ -e "$entry" ] || continue
+        rel=${entry#/var/www/html}
+        [ -e "$CODE_SRC$rel" ] || echo "- $rel"
+      done
+    } | sort -u > "$SYNC_FILTER"
+    echo "[OJS]   Kept as they are: $(sed 's/^- //' "$SYNC_FILTER" | tr '\n' ' ')"
+    if ! rsync -a --delete --filter="merge $SYNC_FILTER" --stats "$CODE_SRC/" /var/www/html/ > "$SYNC_LOG" 2>&1; then
+      cat "$SYNC_LOG" >&2
+      echo "[OJS] ERROR: the code sync failed (above). The volume is part-synced; the next start tries again." >&2
+      exit 1
+    fi
+    grep -E '^Number of (created|deleted|regular files transferred)' "$SYNC_LOG" | sed 's/^/[OJS]   /'
+    rm -f "$SYNC_FILTER" "$SYNC_LOG"
+    # Compiled templates, LESS output and data caches were built from the old code
+    find /var/www/html/cache -type f -delete 2>/dev/null || true
+    echo "$WANT_ID" > "$CODE_ID_MARK"
+    echo "[OJS] Code sync complete: OJS $(ojs_release /var/www/html)."
+  fi
+else
+  echo "[OJS] WARNING: this image has no /opt/ojs-code, so the volume keeps the code it has (OJS $(ojs_release /var/www/html))." >&2
+fi
+
 # Install Stripe vendor deps (built into image, copied to bind-mounted plugin dir)
 if [ -d /opt/stripe-vendor ] && [ -d /var/www/html/plugins/paymethod/stripe ]; then
   if [ ! -f /var/www/html/plugins/paymethod/stripe/vendor/autoload.php ]; then
@@ -52,11 +111,14 @@ if [ -d /opt/stripe-vendor ] && [ -d /var/www/html/plugins/paymethod/stripe ]; t
   fi
 fi
 
-# Apply OJS core patches (on every start — the /var/www/html volume overlays the image,
-# so Dockerfile RUN patches are lost. Patches are idempotent.)
+# OJS core patches. The image's code is already patched (the build fails on a
+# patch that misses), so after a sync these say "already applied"; they run
+# again for code that reached the volume some other way. A miss here is logged
+# as an error and the site starts without that patch.
 if [ -d /opt/ojs-patches ]; then
   for patch in /opt/ojs-patches/*.php; do
-    [ -f "$patch" ] && php "$patch"
+    [ -f "$patch" ] || continue
+    php "$patch" || echo "[OJS] ERROR: core patch $(basename "$patch") did not apply (see above). Starting without it." >&2
   done
 fi
 
@@ -94,6 +156,39 @@ done
 # Fix ownership — CLI tools or cron running as root can create
 # subdirectories owned by root, preventing Apache (www-data) from writing.
 chown -R www-data:www-data /var/www/html/cache 2>/dev/null || true
+
+# --- Hold until the database matches the code ---
+# New code over an old database (or old code over a newer one) must not serve
+# pages or run scheduled tasks. The upgrade itself is run by hand, once, after
+# the backups (docs/ojs-upgrade.md): it changes the database for good, and a
+# failed run is restored from backup, never retried. So this only waits, and
+# starts Apache and cron when the versions match.
+db_release() {
+  mysql --skip-ssl -N -h "$OJS_DB_HOST" -u "$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME" \
+    -e "SELECT CONCAT_WS('.', major, minor, revision, build) FROM versions
+        WHERE product_type = 'core' AND product = 'ojs2' AND current = 1" 2>/dev/null
+}
+if [ "$NEEDS_INSTALL" = false ]; then
+  CODE_RELEASE=$(ojs_release /var/www/html)
+  DB_RELEASE=$(db_release || true)
+  if [ -n "$CODE_RELEASE" ] && [ "$DB_RELEASE" != "$CODE_RELEASE" ]; then
+    echo "[OJS] The database is OJS ${DB_RELEASE:-unknown} and the code is OJS $CODE_RELEASE."
+    echo "[OJS] Holding Apache and cron until they match. To upgrade the database (docs/ojs-upgrade.md):"
+    echo "[OJS]   docker compose exec -u www-data ojs php -d memory_limit=2048M tools/upgrade.php upgrade"
+    waited=0
+    while [ "$(db_release || true)" != "$CODE_RELEASE" ]; do
+      sleep 5
+      waited=$((waited + 5))
+      if [ $((waited % 300)) -eq 0 ]; then
+        echo "[OJS] Still holding: database OJS $(db_release || true), code OJS $CODE_RELEASE (${waited}s)."
+      fi
+    done
+    # Caches written while the upgrade ran describe the old version
+    find /var/www/html/cache -type f -delete 2>/dev/null || true
+    chown -R www-data:www-data /var/www/html/cache 2>/dev/null || true
+    echo "[OJS] Database is OJS $CODE_RELEASE. Starting."
+  fi
+fi
 
 # Auto-install in background (after Apache starts)
 if [ "$NEEDS_INSTALL" = true ]; then
