@@ -79,39 +79,76 @@ As `www-data`, so the files it writes stay writable by Apache.
 
 ## On the server
 
-Run in `/opt/pharkie-ojs-plugins`, with
-`DC="docker compose -f docker-compose.yml -f docker-compose.staging.yml"`.
+Not with `scripts/infra/deploy.sh`: its setup step would meet OJS held at the
+gate. In `/opt/pharkie-ojs-plugins`, with these set in the shell first:
 
-1. **Before.** Pause the URL monitors
-   (`scripts/monitoring/maintenance-window.sh --pause`, from a workstation).
-   Note the running versions: `$DC exec ojs grep release dbscripts/xml/version.xml`
-   and the `versions` row for `ojs2`. Check `OJS_APP_KEY` is set in `.env`
-   (its presence, never its value): without it every start writes a new key.
-2. **Tag the running image for rollback**, before the build replaces its name:
-   `docker tag pharkie-ojs-plugins-ojs:latest pharkie-ojs-plugins-ojs:rollback`,
-   and note `git rev-parse HEAD`.
-3. **Update the checkout and build** while the old container still serves:
-   `git fetch && git checkout <commit>`, then `$DC build ojs`.
-4. **Stop OJS and back up**: `$DC stop ojs`, then a database dump and a tar of
-   the `ojs_data` volume (commands in the PR or runbook for the upgrade).
-5. **Recreate**: `$DC up -d ojs`. The log shows the code sync, then the gate
-   holding.
-6. **Upgrade the database** with the command above. The gate starts Apache
-   within five seconds of it finishing.
-7. **Check** the journal (home page, archive, an article and its PDF, sign-in,
-   the stylesheet, the wpojs API), then `scripts/monitoring/content-check.sh
-   --host=<host>` and resume the monitors.
+```bash
+DC="docker compose -f docker-compose.yml -f docker-compose.staging.yml"
+CID=$($DC ps -aq ojs)
+IMG=$(docker inspect --format '{{.Config.Image}}' "$CID")
+VOL=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Name}}{{end}}{{end}}' "$CID")
+OLD=$(git rev-parse HEAD)
+BK=/opt/backups/ojs/upgrade-$(date +%Y%m%d)
+echo "$IMG | $VOL | $OLD | $BK"
+```
+
+1. **Look first**, while OJS serves:
+   - `$DC exec -T ojs php tools/upgrade.php check`: the code and database
+     versions, which should match.
+   - `grep -c '^OJS_APP_KEY=.' .env` prints 1 (never print the key). Without
+     it every start writes a new key, and everyone is signed out.
+   - `df -h / /var/lib/docker`: room for the new image (about 3 GB) and the
+     backups.
+   - `scripts/ojs/volume-inventory.sh`: what the sync will replace, delete
+     and keep. A replaced or deleted file you did not expect is a hand change
+     on the server: make it a patch, or let it go. The tar below keeps it
+     either way.
+   - `git fetch && git diff --stat HEAD <commit> -- plugins/ api/`: plugin
+     code changes arrive with the checkout and are served at once, because
+     they are bind-mounted.
+2. **Tag the running image for rollback**, before the build takes its name:
+   `docker tag "$IMG" "$IMG:rollback"`.
+3. **Check out and build** while the old container still serves:
+   `git checkout <commit> && $DC build ojs`.
+4. **Pause the URL monitors** from a workstation:
+   `scripts/monitoring/maintenance-window.sh --pause`.
+5. **Stop OJS and back up.** The journal is down from here.
+   ```bash
+   $DC stop ojs
+   install -d -m 700 "$BK"
+   $DC exec -T ojs-db sh -c 'exec mariadb-dump --single-transaction --routines --triggers -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' | gzip > "$BK/ojs-db.sql.gz"
+   zcat "$BK/ojs-db.sql.gz" | tail -1     # "-- Dump completed on ..."
+   docker run --rm --entrypoint tar -v "$VOL":/v:ro -v "$BK":/b "$IMG:rollback" czf /b/ojs_data.tgz -C /v .
+   ```
+6. **Recreate**: `$DC up -d ojs`, then `$DC logs -f ojs` until it says
+   "Holding Apache and cron". The sync lines come first.
+7. **Upgrade the database**: `$DC exec -T -u www-data ojs php tools/upgrade.php
+   check`, then the upgrade command above. Within five seconds of
+   "Successfully upgraded" the log says "Database is OJS ... Starting." and
+   the journal serves.
+8. **Check** the journal: home page, archive, an article and its PDF, the
+   stylesheet, sign-in, the wpojs API (`$DC exec -T ojs curl -s
+   http://localhost/index.php/<journal>/api/v1/wpojs/ping`), and no `PHP
+   Fatal` in `$DC logs ojs`. Then `scripts/monitoring/content-check.sh
+   --host=<host>` and `maintenance-window.sh --resume`.
+9. **Later**, once the journal has run a few days without trouble:
+   `rm -r "$BK"` and `docker image rm "$IMG:rollback"`.
 
 ## Rolling back
 
-Code and database go back together; neither alone.
+Code and database go back together, never one alone. With `DC`, `IMG`,
+`VOL`, `OLD` and `BK` as they were set above:
 
-1. `$DC stop ojs`
-2. Restore the `ojs_data` volume from its tar (empty it first).
-3. Restore the database from the dump.
-4. `git checkout <the noted commit>`,
-   `docker tag pharkie-ojs-plugins-ojs:rollback pharkie-ojs-plugins-ojs:latest`,
-   `$DC up -d --no-build --force-recreate ojs`.
+```bash
+$DC stop ojs
+docker run --rm --entrypoint sh -v "$VOL":/v -v "$BK":/b:ro "$IMG:rollback" -c 'find /v -mindepth 1 -delete && tar xzf /b/ojs_data.tgz -C /v'
+gunzip -c "$BK/ojs-db.sql.gz" | $DC exec -T ojs-db sh -c 'exec mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'
+git checkout "$OLD"
+docker tag "$IMG:rollback" "$IMG:latest"
+$DC up -d --no-build --force-recreate ojs
+```
 
-The restored volume holds the old code and the old image's id, and the
-restored database the old version, so nothing syncs and the gate passes.
+The dump drops and recreates every table it holds. A table a release adds
+would stay behind, unused by the old code. The restored volume holds the old
+code with its own code id (or none), and the database the old version, so
+nothing syncs, the gate passes, and the old image starts as it did before.
