@@ -26,16 +26,20 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
 
+	# Never a value the visitor wrote: with Cloudflare in trusted_proxies, Caddy
+	# passes a client-sent X-Forwarded-Host through untouched, and OJS builds
+	# absolute URLs from it. Deleting it makes Caddy set it from the request's own
+	# Host, and `Host {host}` first drops any port a visitor put in Host, which
+	# Caddy would copy into it. (`header_up X-Forwarded-Host {host}` is not used:
+	# Caddy logs a warning for it on every config reload poll.)
+	request_header -X-Forwarded-Host
+	request_header Host {host}
 	reverse_proxy ojs:80 {
 		# OJS takes the visitor's address from the LAST X-Forwarded-For entry
 		# (PKPRequest::getRemoteAddr). {client_ip} is the visitor's
 		# CF-Connecting-IP once the shared Caddy trusts Cloudflare's ranges, and
 		# the connecting address until then; never a value the client wrote.
 		header_up X-Forwarded-For {client_ip}
-		# Never a value the visitor wrote: the shared Caddy trusts Cloudflare, which
-		# passes a client-sent X-Forwarded-Host through, and OJS before 3.5.0-6
-		# pasted the host into its stylesheet's LESS unescaped (CVE-2025-67891).
-		header_up X-Forwarded-Host {host}
 	}
 
 	# Retired items (sea-ojs-private backfill/retired-dois.tsv: joint book reviews
