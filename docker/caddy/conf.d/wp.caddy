@@ -6,5 +6,6 @@
 	}
 	# See ojs.caddy: never a client-sent X-Forwarded-Host.
 	request_header -X-Forwarded-Host
+	request_header Host {host}
 	reverse_proxy wp:80
 }
