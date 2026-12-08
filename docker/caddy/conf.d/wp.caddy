@@ -4,5 +4,7 @@
 	basic_auth {
 		{$CADDY_WP_AUTH_USER} {$CADDY_WP_AUTH_HASH}
 	}
+	# See ojs.caddy: never a client-sent X-Forwarded-Host.
+	request_header -X-Forwarded-Host
 	reverse_proxy wp:80
 }
