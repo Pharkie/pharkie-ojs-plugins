@@ -127,6 +127,11 @@ services:
       WPOJS_SUPPORT_EMAIL: ${WPOJS_SUPPORT_EMAIL:-}
       # Archive mode (plugins/archive-mode): the journal's new home. Empty = off.
       OJS_ARCHIVE_MOVED_TO: ${OJS_ARCHIVE_MOVED_TO:-}
+      # Off-site storage ([offsite] in config.inc.php). Empty = none.
+      OJS_OFFSITE_BUCKET: ${OJS_OFFSITE_BUCKET:-}
+      OJS_OFFSITE_REGION: ${OJS_OFFSITE_REGION:-}
+      OJS_OFFSITE_ACCESS_KEY_ID: ${OJS_OFFSITE_ACCESS_KEY_ID:-}
+      OJS_OFFSITE_SECRET_ACCESS_KEY: ${OJS_OFFSITE_SECRET_ACCESS_KEY:-}
       # UI messages (written to plugin_settings DB by setup-ojs.sh, not config.inc.php)
       WPOJS_DEFAULT_LOGIN_HINT: ${WPOJS_DEFAULT_LOGIN_HINT:-}
       WPOJS_DEFAULT_PAYWALL_HINT: ${WPOJS_DEFAULT_PAYWALL_HINT:-}

@@ -165,3 +165,14 @@ support_email = ${WPOJS_SUPPORT_EMAIL}
 ; resets and purchases. Empty = off. From OJS_ARCHIVE_MOVED_TO.
 moved_to = ${OJS_ARCHIVE_MOVED_TO}
 
+;;;;;;;;;;;;;;;;;;;;;
+; Off-site storage
+;;;;;;;;;;;;;;;;;;;;;
+
+[offsite]
+; S3 bucket for off-site copies of files_dir. From OJS_OFFSITE_*; empty = none.
+bucket = "${OJS_OFFSITE_BUCKET}"
+region = "${OJS_OFFSITE_REGION}"
+access_key_id = "${OJS_OFFSITE_ACCESS_KEY_ID}"
+secret_access_key = "${OJS_OFFSITE_SECRET_ACCESS_KEY}"
+
