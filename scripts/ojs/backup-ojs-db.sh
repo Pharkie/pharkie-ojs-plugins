@@ -44,6 +44,8 @@ KEEP_WEEKLY=4
 # verified in R2 (see the rotation below); until then it stays at 2.
 KEEP_WEEKLY_FILES=1
 KEEP_WEEKLY_FILES_UNVERIFIED=2
+# shellcheck source=weekly-files-keep.sh
+source "$(dirname "$0")/weekly-files-keep.sh"
 DRY_RUN=""
 
 for arg in "$@"; do
@@ -264,14 +266,19 @@ fi
 # --- Promote Sunday dumps to weekly ---
 if [ "$DAY_OF_WEEK" = "7" ]; then
   WEEKLY_FILE="$WEEKLY_DIR/ojs-weekly-$TIMESTAMP.sql.gz.enc"
-  cp "$DUMP_FILE" "$WEEKLY_FILE"
+  # cp to .tmp then mv: a disk-full cp must not leave a short file under its
+  # final name, where the uploader would verify it by name and size and rotation
+  # would then delete the good older copy. A stray .tmp is swept above.
+  cp "$DUMP_FILE" "$WEEKLY_FILE.tmp" && mv -f "$WEEKLY_FILE.tmp" "$WEEKLY_FILE"
   log "Sunday: promoted OJS DB to weekly ($WEEKLY_FILE)"
   if [ -f "$WP_DUMP_FILE" ]; then
-    cp "$WP_DUMP_FILE" "$WEEKLY_DIR/wp-weekly-$TIMESTAMP.sql.gz.enc"
+    cp "$WP_DUMP_FILE" "$WEEKLY_DIR/wp-weekly-$TIMESTAMP.sql.gz.enc.tmp" \
+      && mv -f "$WEEKLY_DIR/wp-weekly-$TIMESTAMP.sql.gz.enc.tmp" "$WEEKLY_DIR/wp-weekly-$TIMESTAMP.sql.gz.enc"
     log "Sunday: promoted WP DB to weekly"
   fi
   if [ -f "$OJS_FILES_DUMP" ]; then
-    cp "$OJS_FILES_DUMP" "$WEEKLY_DIR/ojs-files-weekly-$TIMESTAMP.tar.gz.enc"
+    cp "$OJS_FILES_DUMP" "$WEEKLY_DIR/ojs-files-weekly-$TIMESTAMP.tar.gz.enc.tmp" \
+      && mv -f "$WEEKLY_DIR/ojs-files-weekly-$TIMESTAMP.tar.gz.enc.tmp" "$WEEKLY_DIR/ojs-files-weekly-$TIMESTAMP.tar.gz.enc"
     log "Sunday: promoted OJS files to weekly"
   fi
 fi
@@ -330,14 +337,9 @@ rotate "$WEEKLY_DIR" "wp-weekly-*.sql.gz.enc" "$KEEP_WEEKLY" "weekly WP DB"
 # to KEEP_WEEKLY_FILES only if upload-backup-r2.sh verified (by name and size)
 # THE NEWEST tarball this run or an earlier one; otherwise (R2 off, upload failed,
 # first run after the change) keep the older one too.
-files_keep="$KEEP_WEEKLY_FILES_UNVERIFIED"
-newest_weekly_files=$(ls -t "$WEEKLY_DIR"/ojs-files-weekly-*.tar.gz.enc 2>/dev/null | head -1 || true)
-if [ -n "$newest_weekly_files" ] && [ -f "$BACKUP_DIR/.r2-weekly-files-verified" ] \
-   && [ "$(cat "$BACKUP_DIR/.r2-weekly-files-verified")" = "$(basename "$newest_weekly_files")" ]; then
-  files_keep="$KEEP_WEEKLY_FILES"
-else
-  log "Weekly OJS files tarball not verified in R2: keeping $files_keep local copies"
-fi
+files_keep=$(weekly_files_keep "$BACKUP_DIR" "$WEEKLY_DIR" "$KEEP_WEEKLY_FILES" "$KEEP_WEEKLY_FILES_UNVERIFIED")
+[ "$files_keep" = "$KEEP_WEEKLY_FILES" ] \
+  || log "Weekly OJS files tarball not verified in R2: keeping $files_keep local copies"
 rotate "$WEEKLY_DIR" "ojs-files-weekly-*.tar.gz.enc" "$files_keep" "weekly OJS files"
 
 # The deferred exits from the off-site block. Non-zero is the whole alarm: the
@@ -346,8 +348,9 @@ rotate "$WEEKLY_DIR" "ojs-files-weekly-*.tar.gz.enc" "$files_keep" "weekly OJS f
 # things and want different responses.
 if [ "$R2_FATAL" -ne 0 ] || [ "$EXPIRY_CAPPED" -ne 0 ]; then
   if [ "$R2_FATAL" -ne 0 ]; then
-    log "ERROR: backup FAILED — the dumps were written and verified on this box,"
-    log "       but nothing was copied off it. A box failure tonight loses them."
+    log "ERROR: backup FAILED — everything was written and verified on this box,"
+    log "       but the off-site step failed (see its ERROR line above for which"
+    log "       file). Whatever it names exists only on this box."
   fi
   if [ "$EXPIRY_CAPPED" -ne 0 ]; then
     log "ERROR: the R2 expiry was refused: more objects were due for deletion"

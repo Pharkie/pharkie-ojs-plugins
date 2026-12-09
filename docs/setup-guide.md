@@ -146,6 +146,18 @@ OJS's own files on the journal host. Adam's ruling: "copy to R2, keep 1 local".
   three a week.
 - Cost: about 13 copies sit in R2 at 84 days, ~56 GB, about $0.85 a month at
   $0.015/GB-month (4 copies, ~17 GB, would be about $0.26). R2 egress is free.
+- 🛑 **A failed files upload skips the expiry.** The uploader exits 1 before it
+  expires anything, so every red night leaves `daily/` and `weekly/` un-expired.
+  After about six red nights the age-due count in `daily/` passes the ten-a-night
+  cap, and the first good night is then refused (exit 20) until someone purges by
+  hand. So fix a red files upload within days, and if the cap has tripped: confirm
+  the due objects are genuinely old (`rclone lsf -R --min-age 30d
+  R2:<bucket>/ojs/daily/`), delete them with `rclone delete --min-age 30d`, and
+  the next night is green. The local weekly tarball is never rotated below two
+  while this is going on.
+- Local weekly tarballs are copied to `….tmp` and renamed, so a disk-full copy
+  cannot leave a short file under its real name. The keep-count decision lives in
+  `scripts/ojs/weekly-files-keep.sh`.
 - Rehearse the logic without a box: `scripts/ojs/test-upload-backup-r2.sh`.
 
 ## Secrets management

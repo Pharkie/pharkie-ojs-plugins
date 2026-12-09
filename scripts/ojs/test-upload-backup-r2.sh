@@ -8,7 +8,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 B="$T/backups"; R="$T/r2"; mkdir -p "$B/daily" "$B/weekly" "$R"
 
 # Fake rclone: version, lsf, copy, delete over local folders (R2:b/p/x -> $FAKE_R2/b/p/x).
-# FAKE_NOCOPY=1 makes `copy` a no-op, to rehearse an upload that did not land.
+# FAKE_NOCOPY=1 makes `copy` a no-op (an upload that did not land); FAKE_FAILCOPY=1
+# makes it exit 1 (rclone failing).
 cat > "$T/rclone" <<'FAKE'
 #!/bin/bash
 map() { echo "${1/R2:/$FAKE_R2/}"; }
@@ -27,6 +28,7 @@ case "$1" in
   copy)
     src="$2"; dst=$(map "$3"); shift 3; inc=(); dry=""
     while [ $# -gt 0 ]; do case "$1" in --include) inc+=("$2"); shift 2 ;; --dry-run) dry=1; shift ;; *) shift ;; esac; done
+    [ -n "$FAKE_FAILCOPY" ] && exit 1
     mkdir -p "$dst"
     for f in "$src"/*; do [ -f "$f" ] || continue; n=$(basename "$f")
       for p in "${inc[@]}"; do case "$n" in $p)
@@ -60,12 +62,38 @@ run || { cat "$T/out"; fail "real run"; }
 rm -f "$B/.r2-weekly-files-verified"; run --dry-run || { cat "$T/out"; fail "dry run"; }
 [ ! -f "$B/.r2-weekly-files-verified" ] || fail "dry run wrote a marker"
 
-# 3. An upload that did not land (or landed short) is red and leaves no marker.
-head -c 10 /dev/zero > "$R/bkt/ojs/weekly/$W"
-FAKE_NOCOPY=1 run && fail "short object passed" || true
-grep -q "not in R2 at its full size" "$T/out" || fail "no error line"
-[ ! -f "$B/.r2-weekly-files-verified" ] || fail "marker survived a failed verify"
+# 3. Failure paths. Each starts from a REAL run, so the marker exists and the
+# assertion that it goes away is not vacuous.
+good_run() { cp "$B/weekly/$W" "$R/bkt/ojs/weekly/$W"; rm -f "$B/.r2-weekly-files-verified"
+  run || { cat "$T/out"; fail "setup run"; }; [ -f "$B/.r2-weekly-files-verified" ] || fail "setup: no marker"; }
+# 3a. Object short in R2 (copy lands nothing, old short object stays).
+good_run; head -c 10 /dev/zero > "$R/bkt/ojs/weekly/$W"
+rc=0; FAKE_NOCOPY=1 run || rc=$?
+[ "$rc" = 1 ] || fail "short object exited $rc"
+grep -q "not in R2 at its full size" "$T/out" || fail "short: no error line"
+[ ! -f "$B/.r2-weekly-files-verified" ] || fail "short: marker survived"
+# 3b. Object absent from R2.
+good_run; rm "$R/bkt/ojs/weekly/$W"
+rc=0; FAKE_NOCOPY=1 run || rc=$?
+[ "$rc" = 1 ] || fail "absent object exited $rc"
+grep -q "absent" "$T/out" || fail "absent: no error line"
+[ ! -f "$B/.r2-weekly-files-verified" ] || fail "absent: marker survived"
+# 3c. rclone copy itself fails: red, and the daily dumps' verify is never reached.
+good_run
+rc=0; FAKE_FAILCOPY=1 run || rc=$?
+[ "$rc" = 1 ] || fail "failed copy exited $rc"
+grep -q "R2 off-site FAILED" "$T/out" || fail "failed copy: no error line"
 cp "$B/weekly/$W" "$R/bkt/ojs/weekly/$W"
+
+# 3d. The keep-count decision backup-ojs-db.sh rotates by.
+. "$HERE/weekly-files-keep.sh"
+keep() { weekly_files_keep "$B" "$B/weekly" 1 2; }
+good_run;                                   [ "$(keep)" = 1 ] || fail "verified newest should keep 1"
+echo ojs-files-weekly-20261129.tar.gz.enc > "$B/.r2-weekly-files-verified"
+                                            [ "$(keep)" = 2 ] || fail "stale marker should keep 2"
+rm "$B/.r2-weekly-files-verified";          [ "$(keep)" = 2 ] || fail "no marker (R2 off) should keep 2"
+rm "$B"/weekly/ojs-files-weekly-*;          [ "$(keep)" = 2 ] || fail "no tarball should keep 2"
+head -c 5000 /dev/zero > "$B/weekly/$W"
 
 # 4. Expiry guard with a few very large objects among many small ones: 20 old
 # objects due is over the cap, so none is deleted and the run exits 20.
