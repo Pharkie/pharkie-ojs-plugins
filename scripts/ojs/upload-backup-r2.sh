@@ -18,10 +18,15 @@
 # the copy in the password manager). R2 holding the ciphertext and the box
 # holding the key is the point: neither one alone restores anything.
 #
-# 🛑 THE 4.3 GB ojs-files-*.tar.gz.enc TARBALL IS DELIBERATELY NOT UPLOADED.
-# The LFS copy never carried it either. It is ~40x every DB dump combined and it
-# changes slowly, so off-siting it is a cost decision rather than an oversight —
-# recorded in docs/setup-guide.md so that the gap is a known one.
+# 🛑 ONLY THE WEEKLY FILES TARBALL (ojs-files-weekly-*.tar.gz.enc, ~4.3 GB) IS
+# UPLOADED; THE DAILY ONE (daily/ojs-files-*.tar.gz.enc) STAYS ON THIS BOX. The
+# files volume is ~40x every DB dump combined and changes slowly, so a weekly
+# copy is the cost/recovery balance (Adam, 9 Dec 2026: "copy to R2, keep 1
+# local"). Until then it had no off-site copy at all. The weekly tarball expires
+# by the same 84-day rule as the weekly dumps. On a verified upload this writes
+# $BACKUP_DIR/.r2-weekly-files-verified (the object's name), which
+# backup-ojs-db.sh reads before it rotates local weekly files tarballs down to
+# one: no marker for the newest tarball, no rotation below two.
 #
 # Harbour's scripts/infra/upload-backup-r2.sh (Pharkie/sea-harbour-private)
 # does the same job for its own dumps into the same bucket under `harbour/`.
@@ -50,15 +55,15 @@ KEEP_WEEKLY_DAYS=84
 # skipped and says so, on the principle that too many backups is not an incident.
 #
 # 14 is a week of floor: a night here uploads TWO dumps into daily/, ojs and wp.
-# The files tarball is not uploaded (see the top), and Umami's database is
-# Harbour's to back up, not this script's. In weekly/, which gains the same two
-# each Sunday, 14 is seven weeks. Harbour's uploader keeps the same intent with
+# Umami's database is Harbour's to back up, not this script's. In weekly/, which
+# gains THREE each Sunday (ojs, wp and the files tarball), 14 is under five
+# weeks, and a full 84-day window holds 36. Harbour's uploader keeps the same intent with
 # its own arithmetic. Pick this from what a night actually produces rather than
 # copying the number from another script.
 EXPIRE_FLOOR=14
 
 # The most one night may delete from a prefix: ten, five nights of steady-state
-# expiry. More than that due, and the night deletes none of it and goes red; see
+# expiry (and over three Sundays of weekly/, which ages out three a week). More than that due, and the night deletes none of it and goes red; see
 # expire().
 MAX_DELETE=10
 # The exit code for exactly that: the dumps reached R2 and the expiry was
@@ -193,15 +198,17 @@ log "R2 off-site: $ENDPOINT → ${BACKUP_R2_BUCKET}/${PREFIX}"
 # daily while R2 keeps 30. A sync would faithfully delete three weeks of history
 # every night, which is the opposite of what off-site storage is for.
 #
-# Only *.sql.gz.enc — see the note about the files tarball at the top.
+# The dumps (*.sql.gz.enc) from both prefixes, plus the weekly files tarball from
+# weekly/ only — see the note at the top.
 copied=0
 copy_dir() {
-  local sub="$1"
+  local sub="$1" extra="${2:-}"
   [ -d "$BACKUP_DIR/$sub" ] || { log "  no $sub/ directory — skipping"; return 0; }
 
   local args=(copy "$BACKUP_DIR/$sub" "$REMOTE/$sub"
               --include "*.sql.gz.enc" --transfers 2 --retries 3
               --stats-one-line --stats 0)
+  [ -n "$extra" ] && args+=(--include "$extra")
   [ -n "$DRY_RUN" ] && args+=(--dry-run)
 
   log "  copying $sub/ …"
@@ -214,10 +221,10 @@ copy_dir() {
 
 fatal=0
 copy_dir daily  || fatal=1
-copy_dir weekly || fatal=1
+copy_dir weekly 'ojs-files-weekly-*.tar.gz.enc' || fatal=1
 
 if [ "$fatal" -ne 0 ]; then
-  log "ERROR: R2 off-site FAILED — tonight's dumps exist only on this box."
+  log "ERROR: R2 off-site FAILED — tonight's backups exist only on this box."
   exit 1
 fi
 
@@ -262,6 +269,31 @@ if [ -z "$DRY_RUN" ]; then
     esac
   else
     log "WARNING: no local daily OJS dump to verify against"
+  fi
+
+  # The newest weekly files tarball, by name AND size: a 4 GB object is the one
+  # place a truncated upload would be believable. A missing or short object is
+  # red (exit 1, which backup-ojs-db.sh turns into the failed heartbeat) and
+  # leaves no marker, so the local tarballs are not rotated down to one.
+  # No local weekly tarball (a box that has not had its first Sunday yet) is not
+  # an error.
+  newest_files=$(ls -t "$BACKUP_DIR"/weekly/ojs-files-weekly-*.tar.gz.enc 2>/dev/null | head -1 || true)
+  if [ -n "$newest_files" ]; then
+    fname=$(basename "$newest_files")
+    # Portable size: `wc -c` works on GNU and BSD alike.
+    lsize=$(wc -c < "$newest_files" | tr -d ' ')
+    rsize=$("$RCLONE" lsf --format sp --separator ' ' "$REMOTE/weekly/" 2>/dev/null \
+            | awk -v n="$fname" '{ sz=$1; $1=""; sub(/^ /,""); if ($0==n) print sz }' || true)
+    if [ "$rsize" = "$lsize" ] && [ -n "$rsize" ]; then
+      log "  verified in R2: weekly/$fname ($lsize bytes)"
+      # Written via a temp name so a reader never sees half a name.
+      printf '%s\n' "$fname" > "$BACKUP_DIR/.r2-weekly-files-verified.tmp"
+      mv -f "$BACKUP_DIR/.r2-weekly-files-verified.tmp" "$BACKUP_DIR/.r2-weekly-files-verified"
+    else
+      log "ERROR: weekly/$fname is not in R2 at its full size after the copy (local $lsize bytes, R2 ${rsize:-absent}) — the journal files have NO off-site copy."
+      rm -f "$BACKUP_DIR/.r2-weekly-files-verified"
+      exit 1
+    fi
   fi
 fi
 
