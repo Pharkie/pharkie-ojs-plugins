@@ -19,6 +19,14 @@
 		}
 	}
 
+	# ORIGIN LOCK. The record is behind Cloudflare's proxy, so a request whose
+	# TCP peer is neither Cloudflare nor the box itself skipped Cloudflare's
+	# rules: it is answered 403. The snippet is defined in the shared Caddyfile
+	# (Harbour's deploy/Caddyfile), which therefore has to be on the box BEFORE
+	# this file is (a snippet that is not defined is a config Caddy refuses, and
+	# on a restart does not start). The ACME HTTP-01 path is exempt.
+	import cloudflare_origin_only
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
