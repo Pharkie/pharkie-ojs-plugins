@@ -35,8 +35,8 @@ Layers are ordered **heavy → volatile** so small additions don't bust the expe
 - **`scripts/infra/deploy.sh`** — deploys code to a VPS via SSH: git pull, build images, start containers, run setup. Run every time you ship code. Flags: `--host`, `--provision`, `--skip-setup`, `--skip-build`, `--ref`, `--clean`, `--env-file`.
 - **`scripts/monitoring/smoke-test.sh`** — lightweight staging/prod health checks via SSH (curl + WP-CLI). Includes backup health checks.
 - **`scripts/monitoring/load-test.sh`** — performance tests using `hey` with server resource monitoring.
-- **`scripts/ojs/backup-ojs-db.sh`** — runs ON the VPS (via cron at 03:00 UTC). Dumps OJS DB + WP DB + OJS files volume → gzip → AES-256-CBC encrypt → rotate (DB: 7 daily + 4 weekly; files tarball: 1 daily + 2 weekly). Then calls the off-site step below. Umami's database is not in it: Umami runs in Harbour's `harbour-infra` stack, and Harbour's nightly backup dumps it.
-- **`scripts/ojs/upload-backup-r2.sh`** — copies the encrypted `*.sql.gz.enc` dumps to Cloudflare R2 and expires old ones. See **Off-site backups** below.
+- **`scripts/ojs/backup-ojs-db.sh`** — runs ON the VPS (via cron at 03:00 UTC). Dumps OJS DB + WP DB + OJS files volume → gzip → AES-256-CBC encrypt → rotate (DB: 7 daily + 4 weekly; files tarball: 1 daily + 1 weekly, the weekly one also in R2). Then calls the off-site step below. Umami's database is not in it: Umami runs in Harbour's `harbour-infra` stack, and Harbour's nightly backup dumps it.
+- **`scripts/ojs/upload-backup-r2.sh`** — copies the encrypted `*.sql.gz.enc` dumps, plus the weekly files tarball, to Cloudflare R2 and expires old ones. See **Off-site backups** below.
 - **`scripts/ojs/install-backup-cron.sh`** — runs ON the VPS, called by `deploy.sh` and `pull-ojs-backup.sh --install-cron`. Writes the 03:00 line into root's crontab: `backup-ojs-db.sh >> /opt/backups/ojs/backup.log 2>&1 && curl -sf <hb> > /dev/null || curl -sf <hb>/fail > /dev/null`, where `<hb>` is the Better Stack heartbeat URL in `BETTERSTACK_HB_OJS_BACKUP` in `/opt/pharkie-ojs-plugins/.env`. The backup's exit status is the whole alarm, so if the variable is unset it installs the line without the ping and prints a WARNING. A crontab that already has the line is left alone, with a WARNING if that line pings nothing.
 - **`scripts/infra/pull-ojs-backup.sh`** — runs FROM devcontainer. Pull, list, decrypt backups. Also manages VPS cron (`--install-cron`, `--remove-cron`).
 
@@ -127,10 +127,26 @@ the same object with the same key succeeded three times out of three. Install th
 upstream binary to `/usr/local/bin` (verify it against the release's
 `SHA256SUMS`); the script checks the version and refuses to run on an older one.
 
-**Not off-sited:** the ~4.3 GB `ojs-files-*.tar.gz.enc` galley tarball. The LFS
-copy never carried it either. It is a cost decision rather than an oversight, and
-it means a total loss of the box falls back to OJS's own files on the journal
-host rather than to an off-site archive.
+**The files tarball (since 9 Dec 2026).** The ~4.3 GB galley tarball
+`ojs-files-weekly-*.tar.gz.enc` goes to `weekly/` in R2 each Sunday and expires
+there after 84 days with the weekly dumps. The *daily* files tarball
+(`ojs-files-*.tar.gz.enc`) stays local-only. Until 9 Dec this had no off-site copy
+(the LFS copy never carried it either), so a total loss of the box fell back to
+OJS's own files on the journal host. Adam's ruling: "copy to R2, keep 1 local".
+
+- The uploader verifies it by **name and size**, and a miss exits 1: the backup
+  heartbeat goes down with `weekly/<name> is not in R2 at its full size`.
+- On a verified upload it writes `/opt/backups/ojs/.r2-weekly-files-verified`
+  (the tarball's name). `backup-ojs-db.sh` rotates local weekly files tarballs
+  down to **1** only when that file names the newest one; otherwise it keeps 2 and
+  logs `not verified in R2`. So the only local copy is never deleted before R2 has
+  it, and with R2 off nothing changes from the old two-week window.
+- Weekly objects per Sunday are now three (ojs, wp, files), 36 across 84 days.
+  The floor (14) and the ten-a-night delete cap still hold: steady state ages out
+  three a week.
+- Cost: about 13 copies sit in R2 at 84 days, ~56 GB, about $0.85 a month at
+  $0.015/GB-month (4 copies, ~17 GB, would be about $0.26). R2 egress is free.
+- Rehearse the logic without a box: `scripts/ojs/test-upload-backup-r2.sh`.
 
 ## Secrets management
 

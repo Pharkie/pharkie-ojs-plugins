@@ -14,7 +14,8 @@
 # Output: AES-256-CBC encrypted gzip files (.sql.gz.enc)
 # Encryption key: /opt/backups/ojs/.backup-key (create once, back up separately)
 #
-# Retention: DB dumps 7 daily + 4 weekly; files tarball 1 daily + 2 weekly (Sunday dumps promoted).
+# Retention: DB dumps 7 daily + 4 weekly; files tarball 1 daily + 1 weekly locally (Sunday dumps promoted),
+# and the weekly files tarball also in R2 for 84 days.
 # Backups stored in /opt/backups/ojs/
 #
 # Cron (written into root's crontab by scripts/ojs/install-backup-cron.sh, which
@@ -34,11 +35,15 @@ KEY_FILE="$BACKUP_DIR/.backup-key"
 KEEP_DAILY=7
 KEEP_DAILY_FILES=1
 KEEP_WEEKLY=4
-# OJS files tarball is ~3.9G and changes slowly (article galleys). Keep fewer
+# OJS files tarball is ~4.3G and changes slowly (article galleys). Keep fewer
 # copies than the DB dumps (78M, volatile subscription/payment data) to cap disk
-# use: 1 daily + 2 weekly ≈ 12G vs 3 daily + 4 weekly ≈ 27G. DB keeps its full
-# 7 daily + 4 weekly. Two-week recovery window for files remains.
-KEEP_WEEKLY_FILES=2
+# use. DB keeps its full 7 daily + 4 weekly. The files tarball keeps 1 daily and
+# 1 weekly locally; the weekly one is also uploaded to R2 and kept there 84 days
+# (upload-backup-r2.sh), so one week locally + 12 weeks off-site.
+# The local weekly count only drops from 2 to 1 once the newest weekly tarball is
+# verified in R2 (see the rotation below); until then it stays at 2.
+KEEP_WEEKLY_FILES=1
+KEEP_WEEKLY_FILES_UNVERIFIED=2
 DRY_RUN=""
 
 for arg in "$@"; do
@@ -321,7 +326,19 @@ rotate "$DAILY_DIR" "wp-*.sql.gz.enc" "$KEEP_DAILY" "daily WP DB"
 rotate "$DAILY_DIR" "ojs-files-*.tar.gz.enc" "$KEEP_DAILY_FILES" "daily OJS files"
 rotate "$WEEKLY_DIR" "ojs-weekly-*.sql.gz.enc" "$KEEP_WEEKLY" "weekly OJS DB"
 rotate "$WEEKLY_DIR" "wp-weekly-*.sql.gz.enc" "$KEEP_WEEKLY" "weekly WP DB"
-rotate "$WEEKLY_DIR" "ojs-files-weekly-*.tar.gz.enc" "$KEEP_WEEKLY_FILES" "weekly OJS files"
+# 🛑 The local weekly files tarball is the box's only copy until R2 has it. Drop
+# to KEEP_WEEKLY_FILES only if upload-backup-r2.sh verified (by name and size)
+# THE NEWEST tarball this run or an earlier one; otherwise (R2 off, upload failed,
+# first run after the change) keep the older one too.
+files_keep="$KEEP_WEEKLY_FILES_UNVERIFIED"
+newest_weekly_files=$(ls -t "$WEEKLY_DIR"/ojs-files-weekly-*.tar.gz.enc 2>/dev/null | head -1 || true)
+if [ -n "$newest_weekly_files" ] && [ -f "$BACKUP_DIR/.r2-weekly-files-verified" ] \
+   && [ "$(cat "$BACKUP_DIR/.r2-weekly-files-verified")" = "$(basename "$newest_weekly_files")" ]; then
+  files_keep="$KEEP_WEEKLY_FILES"
+else
+  log "Weekly OJS files tarball not verified in R2: keeping $files_keep local copies"
+fi
+rotate "$WEEKLY_DIR" "ojs-files-weekly-*.tar.gz.enc" "$files_keep" "weekly OJS files"
 
 # The deferred exits from the off-site block. Non-zero is the whole alarm: the
 # cron line pings the Better Stack heartbeat on this exit status and nothing
