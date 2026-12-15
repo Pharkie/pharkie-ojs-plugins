@@ -168,6 +168,12 @@ fi
 # Always re-template config from environment (picks up SMTP, API key, URL changes on restart)
 echo "[OJS] Generating config.inc.php from template..."
 envsubst "$VARS" < "$TEMPLATE" > "$CONFIG"
+# PKP's guard must be line 1: with it, Apache running the file as PHP prints
+# nothing; without it the whole config is served as text. Never start without it.
+if [ "$(head -n 1 "$CONFIG")" != '; <?php exit; // DO NOT DELETE?>' ]; then
+  echo "[OJS] ERROR: line 1 of the rendered config.inc.php is not PKP's guard line. The config would be served as text. Exiting." >&2
+  exit 1
+fi
 # Template has "installed = Off". If DB says OJS is installed, flip it to On.
 if [ "$NEEDS_INSTALL" = false ]; then
   sed -i 's/^installed = Off/installed = On/' "$CONFIG"
