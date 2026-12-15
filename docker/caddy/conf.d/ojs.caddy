@@ -40,6 +40,58 @@
 	# Host, and `Host {host}` first drops any port a visitor put in Host, which
 	# Caddy would copy into it. (`header_up X-Forwarded-Host {host}` is not used:
 	# Caddy logs a warning for it on every config reload poll.)
+	# NEVER SERVED. OJS's webroot holds code, templates, configuration and build
+	# files that are not meant to be fetched; Apache would hand any of them out
+	# as it finds them. Each is answered 404 here, before the proxy. Matching is
+	# case-insensitive and on the decoded path. What stays open is what a reader
+	# or an editor loads: /index.php/..., the journal paths (/ea/...), /public/,
+	# /js/, /styles/, /lib/pkp/js, /lib/pkp/styles, /templates/images, and the
+	# assets under /plugins/.
+	#
+	# A dot-dot segment anywhere (it would walk out of an allowed prefix).
+	@dotdot path_regexp (^|/)\.\.
+	respond @dotdot 404
+	# Any path segment starting with a dot (.env, .git, .htaccess, .user.ini),
+	# except /.well-known/ (the ACME challenge).
+	@dotfile {
+		path_regexp (^|/)\.
+		not path /.well-known/*
+	}
+	respond @dotfile 404
+	# Any PHP file but the front controller: *.inc.php (the config), and every
+	# class and script under the code directories. /index.php/<route> stays.
+	@phpfile {
+		path_regexp (?i)\.php(/|$)
+		not path_regexp (?i)^/+index\.php(/|$)
+	}
+	respond @phpfile 404
+	# Backups, dumps, logs, scripts and editor leftovers, wherever they sit.
+	@leftovers path_regexp (?i)(\.(tmpl|sql|bak|old|orig|swp|log|sh)|~)(/|$)
+	respond @leftovers 404
+	# Dependency manifests.
+	@manifests path_regexp (?i)(^|/)(composer\.(json|lock)|package(-lock)?\.json)$
+	respond @manifests 404
+	# Code and data directories that hold no browser asset (cache/ is OJS's
+	# compiled templates and caches). templates/images and locale/*/images are
+	# the two exceptions that hold pictures.
+	@codedirs {
+		path_regexp (?i)^/+(cache|classes|controllers|dbscripts|docs|jobs|registry|schemas|tools|templates|locale|\.github|\.husky)(/|$)
+		not path_regexp (?i)^/+(templates|locale/[^/]+)/images/
+	}
+	respond @codedirs 404
+	# The same inside lib/pkp: only js/, styles/ and lib/ (third-party browser
+	# assets) are served.
+	@pkpcode path_regexp (?i)^/+lib/pkp/(api|classes|controllers|dtd|includes|jobs|locale|pages|plugins|registry|schemas|templates|tools|xml)(/|$)
+	respond @pkpcode 404
+	# Plugin templates, translations and docs. A plugin's css, js, images and
+	# fonts are served.
+	@plugincode path_regexp (?i)^/+plugins/.*(\.(tpl|po|md)|/(version|settings|install)\.xml)$
+	respond @plugincode 404
+	# Loose files in the webroot itself (README, SECURITY, build configs).
+	# robots.txt and favicon.ico stay.
+	@rootfiles path_regexp (?i)^/+[^/]+\.(md|json|js|cjs|properties|xml|yml|yaml)$
+	respond @rootfiles 404
+
 	request_header -X-Forwarded-Host
 	request_header Host {host}
 	reverse_proxy ojs:80 {
