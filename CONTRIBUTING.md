@@ -81,6 +81,18 @@ python3 -m pytest backfill/tests/test_citations.py -v
 | `classify.json` | Combined reference-vs-note classification (`classify`) |
 | `postprocess.json` | HTML post-processing: `strip_title`, `strip_authors`, `strip_abstract`, `strip_keywords`, `strip_start_bleed`, `strip_end_bleed`, `postprocess_article` |
 
+### OJS config guard and never-served paths
+
+```bash
+# The rendered config opens with PKP's exit guard; the entrypoint refuses one that doesn't
+docker/ojs/tests/config-guard.test.sh
+
+# Against the running local stack (journal at /ea, one issue with an article):
+# `ojs.caddy` answers 404 for paths never meant to be served, 200 for everything
+# a reader or editor loads, and the OJS container's own /config.inc.php is a few bytes.
+docker/caddy/tests/ojs-never-served.test.sh
+```
+
 ### E2E tests
 
 E2E tests use Playwright. Run from the project root (never from `e2e/`):
