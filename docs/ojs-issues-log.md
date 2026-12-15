@@ -46,6 +46,7 @@ Issues marked **[reported]** were filed upstream. Others were found by other use
 | 36 | Galley upload replaces the live file instantly; Cancel doesn't revert | UX design flaw | Recovery via `submission_file_revisions`; editor guidance |
 | 37 | Issue PDF galleys duplicate article content; article fixes miss them | Gotcha | Replace every on-disk copy of the issue PDF too |
 | 38 | pipe4b cache hits reused stale ref_id — DOI on wrong reference | Tooling bug | Cache rows re-stamped with current ref_id |
+| 43 | Every secret lives in a web-root file guarded by one comment line | By design (PKP) | None upstream; guarded here (#48) |
 
 ## Install bugs
 
@@ -745,3 +746,18 @@ not api.crossref.org); and the *member* records (OJS user, live WP account,
 Harbour members row) still carry the old name — accounts are member data, not
 article data, and renaming them is the member's and membership secretary's
 call.
+
+### 43. Every secret sits in a web-root file, guarded only by its first comment line [design]
+
+OJS keeps the database password, `app_key`, `api_key_secret` and the SMTP
+password in `config.inc.php`, inside the web root. The only thing stopping the
+web server handing it out is the file's first line, `; <?php exit; // DO NOT
+DELETE?>`: PHP runs the file and exits before printing anything. Any templated,
+generated or hand-edited config that loses that line is served as text to
+anyone who asks.
+
+- **Verdict:** a fragile design, and the primary cause. It is one reason the
+  Society is replacing OJS.
+- **Here:** the template omitted the line until #48. The fix is the guard line,
+  an entrypoint that refuses to start without it, and Caddy answering 404 for
+  paths never meant to be served.
