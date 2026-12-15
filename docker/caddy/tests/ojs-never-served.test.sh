@@ -67,7 +67,11 @@ for p in /CONFIG.INC.PHP /Config.Inc.Php /config%2Einc%2Ephp /%63onfig.inc.php /
   /cache/ /cache/t_compile/x /classes/core/Core.php /controllers/x /dbscripts/xml/install.xml /docs/x /jobs/x /registry/x /schemas/x /tools/x /templates/frontend/pages/index.tpl /locale/en/locale.po \
   /lib/pkp/classes/core/Core.inc.php /lib/pkp/templates/x /lib/pkp/locale/en/x /lib/pkp/xml/x \
   /plugins/generic/htmlArticleGalley/version.xml /plugins/themes/default/templates/x.tpl /plugins/generic/x/README.md \
-  /CACHE/x /Classes/x /.github/x; do
+  /CACHE/x /Classes/x /.github/x \
+  /.well-known/.env /.well-known/x /.well-known/acme-challenge/.env /.well-known/acme-challenge/../../.env \
+  /lib/pkp/lib/vendor/composer/installed.json /lib/pkp/lib/vendor/michelf/php-markdown/phpunit.xml.dist \
+  /lib/pkp/lib/vendor/mpdf/mpdf/phpstan.neon /lib/pkp/lib/vendor/michelf/php-markdown/.travis.yml \
+  /lib/pkp/xml/onixFilter.xsl /lib/pkp/xml/importexport.xsd /lib/pkp/templates/frontend/x.tpl; do
   expect 404 "$p"
 done
 
@@ -86,6 +90,17 @@ expect 200 /$JOURNAL/$ARTICLE
 expect 200 /index.php/$JOURNAL/search
 expect 200 /index.php/$JOURNAL/login
 expect 200 /templates/images/ojs_brand.png
+expect 200 /lib/pkp/xml/oai2.xsl
+expect 200 /index.php/$JOURNAL/oai
+expect 200 /lib/pkp/templates/images/structure/workflow_current.png
+# Not Caddy's refusal (an empty-bodied 404): OJS itself answered, whatever it said
+reached_ojs() {
+  local r; r=$(curl -s -o /dev/null --path-as-is -w '%{http_code} %{size_download}' "$BASE$1")
+  if [ "${r% *}" != 404 ] || [ "${r#* }" -gt 0 ]; then echo "ok   reaches OJS ($r) $1"; else echo "FAIL refused by Caddy: $1"; fail=1; fi
+}
+reached_ojs "/index.php/$JOURNAL/user/activateUser/john.log/abc"
+reached_ojs "/$JOURNAL/user/activateUser/john.log/abc"
+reached_ojs /.well-known/acme-challenge/token123
 
 # every asset the home page, the issue page, an article page and the login
 # page link to, and the fonts and images their stylesheets load

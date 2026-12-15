@@ -48,14 +48,17 @@
 	# /js/, /styles/, /lib/pkp/js, /lib/pkp/styles, /templates/images, and the
 	# assets under /plugins/.
 	#
-	# A dot-dot segment anywhere (it would walk out of an allowed prefix).
+	# A dot-dot segment anywhere. Belt and braces only: Caddy cleans the path
+	# before it matches, so this should never fire; it costs nothing if a
+	# later Caddy stops cleaning.
 	@dotdot path_regexp (^|/)\.\.
 	respond @dotdot 404
 	# Any path segment starting with a dot (.env, .git, .htaccess, .user.ini),
-	# except /.well-known/ (the ACME challenge).
+	# except the ACME challenge, /.well-known/acme-challenge/ (and no other file
+	# under /.well-known/, so /.well-known/.env is refused).
 	@dotfile {
 		path_regexp (^|/)\.
-		not path /.well-known/*
+		not path_regexp ^/\.well-known/acme-challenge/[^/.][^/]*$
 	}
 	respond @dotfile 404
 	# Any PHP file but the front controller: *.inc.php (the config), and every
@@ -65,11 +68,17 @@
 		not path_regexp (?i)^/+index\.php(/|$)
 	}
 	respond @phpfile 404
-	# Backups, dumps, logs, scripts and editor leftovers, wherever they sit.
-	@leftovers path_regexp (?i)(\.(tmpl|sql|bak|old|orig|swp|log|sh)|~)(/|$)
+	# Backups, dumps, logs, scripts and editor leftovers, wherever they sit,
+	# except in OJS's own routes (/index.php/... and the journal path /ea/...),
+	# whose last segments are user-chosen (a username, a file name).
+	@leftovers {
+		path_regexp (?i)(\.(tmpl|sql|bak|old|orig|swp|log|sh)|~)(/|$)
+		not path_regexp (?i)^/+(index\.php|ea)(/|$)
+	}
 	respond @leftovers 404
-	# Dependency manifests.
-	@manifests path_regexp (?i)(^|/)(composer\.(json|lock)|package(-lock)?\.json)$
+	# Dependency manifests and vendor tooling files (phpunit.xml.dist,
+	# phpstan.neon, composer's installed.json).
+	@manifests path_regexp (?i)(^|/)(composer\.(json|lock)|package(-lock)?\.json|installed\.json)$|\.(dist|neon)$
 	respond @manifests 404
 	# Code and data directories that hold no browser asset (cache/ is OJS's
 	# compiled templates and caches). templates/images and locale/*/images are
@@ -81,7 +90,13 @@
 	respond @codedirs 404
 	# The same inside lib/pkp: only js/, styles/ and lib/ (third-party browser
 	# assets) are served.
-	@pkpcode path_regexp (?i)^/+lib/pkp/(api|classes|controllers|dtd|includes|jobs|locale|pages|plugins|registry|schemas|templates|tools|xml)(/|$)
+	# lib/pkp/templates/images (the feed icons, the grid and workflow pictures)
+	# and the one OAI stylesheet, lib/pkp/xml/oai2.xsl, which every OAI response
+	# names, are the exceptions.
+	@pkpcode {
+		path_regexp (?i)^/+lib/pkp/(api|classes|controllers|dtd|includes|jobs|locale|pages|plugins|registry|schemas|templates|tools|xml)(/|$)
+		not path_regexp (?i)^/+lib/pkp/(templates/images/|xml/oai2\.xsl$)
+	}
 	respond @pkpcode 404
 	# Plugin templates, translations and docs. A plugin's css, js, images and
 	# fonts are served.
