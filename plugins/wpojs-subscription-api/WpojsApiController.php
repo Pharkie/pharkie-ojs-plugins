@@ -78,9 +78,24 @@ class WpojsApiController extends PKPBaseController
     // ---------------------------------------------------------------
 
     /**
-     * Verify client IP is in the allowlist.
-     * Uses REMOTE_ADDR directly — not $request->ip() which trusts
-     * X-Forwarded-For and is spoofable behind a reverse proxy.
+     * The address of the real caller. The TCP peer, unless `trusted_proxies`
+     * is configured and the peer is one of them, in which case it is the last
+     * X-Forwarded-For hop that is not a trusted proxy (see WpojsAccessPolicy).
+     * Never $request->ip(), which trusts the header from anyone.
+     */
+    private function clientIp(Request $request): string
+    {
+        $peer = (string) $request->server('REMOTE_ADDR', '');
+        $trusted = (string) Config::getVar('wpojs', 'trusted_proxies', '');
+        return WpojsAccessPolicy::resolveClientIp(
+            $peer,
+            $request->header('X-Forwarded-For'),
+            $trusted
+        );
+    }
+
+    /**
+     * Verify the client IP is in the allowlist (exact IPv4/IPv6 or CIDR).
      */
     private function checkIp(Request $request): ?JsonResponse
     {
@@ -93,49 +108,34 @@ class WpojsApiController extends PKPBaseController
             );
         }
 
-        $allowed = array_map('trim', explode(',', $allowedIps));
-        $clientIp = $request->server('REMOTE_ADDR');
-
-        // Pre-compute IPv4 long for CIDR matching. Returns false for IPv6.
-        $clientLong = ip2long($clientIp);
-        if ($clientLong === false) {
-            error_log('[wpojs-api] IPv6 address detected (' . $clientIp . '). IP allowlist CIDR matching only supports IPv4. Configure your server for IPv4 or add the exact IPv6 address to allowed_ips.');
-        }
-
-        $matched = false;
-        foreach ($allowed as $entry) {
-            if (str_contains($entry, '/')) {
-                // CIDR notation (e.g. 172.16.0.0/12) — IPv4 only
-                if ($clientLong === false) {
-                    continue; // skip CIDR check for IPv6 clients
-                }
-                [$subnet, $bits] = explode('/', $entry, 2);
-                $bits = (int) $bits;
-                if ($bits < 0 || $bits > 32) {
-                    continue; // invalid CIDR prefix length
-                }
-                $subnetLong = ip2long($subnet);
-                $mask = -1 << (32 - $bits);
-                if ($subnetLong !== false
-                    && ($clientLong & $mask) === ($subnetLong & $mask)) {
-                    $matched = true;
-                    break;
-                }
-            } elseif ($entry === $clientIp) {
-                // Exact string match — works for both IPv4 and IPv6
-                $matched = true;
-                break;
-            }
-        }
-
-        if (!$matched) {
+        if (!WpojsAccessPolicy::ipAllowed($this->clientIp($request), $allowedIps)) {
             return response()->json(
-                ['error' => 'IP not allowed (IPv4 CIDR and exact IPv4/IPv6 matching supported)'],
+                ['error' => 'IP not allowed (exact IPv4/IPv6 and CIDR matching supported)'],
                 Response::HTTP_FORBIDDEN
             );
         }
 
         return null;
+    }
+
+    /**
+     * Refuse changes to staff and administrator accounts. Looks at every
+     * user group the user is in, in any context (a site admin has none).
+     * Returns a 403 response, or null when the account may be changed.
+     */
+    private function refuseProtectedAccount(Request $request, int $userId): ?JsonResponse
+    {
+        $roleIds = DB::table('user_user_groups AS uug')
+            ->join('user_groups AS ug', 'ug.user_group_id', '=', 'uug.user_group_id')
+            ->where('uug.user_id', $userId)
+            ->pluck('ug.role_id')
+            ->all();
+
+        $reason = WpojsAccessPolicy::protectedAccountReason($roleIds);
+        if ($reason === null) {
+            return null;
+        }
+        return $this->jsonResponse($request, ['error' => $reason], Response::HTTP_FORBIDDEN);
     }
 
     /**
@@ -286,7 +286,7 @@ class WpojsApiController extends PKPBaseController
     {
         $endpoint = $request->path();
         $method = $request->method();
-        $sourceIp = $request->server('REMOTE_ADDR', 'unknown');
+        $sourceIp = $this->clientIp($request) ?: 'unknown';
 
         WpojsApiLog::log($endpoint, $method, $sourceIp, $httpStatus, $durationMs, $errorDetail, $this->requestId);
     }
@@ -766,6 +766,10 @@ class WpojsApiController extends PKPBaseController
             return $this->jsonResponse($request, ['error' => 'User not found'], Response::HTTP_NOT_FOUND);
         }
 
+        if ($refused = $this->refuseProtectedAccount($request, $userId)) {
+            return $refused;
+        }
+
         // OJS doesn't enforce uniqueness in edit() — we must check
         $existing = Repo::user()->getByEmail($newEmail, true);
         if ($existing && $existing->getId() !== $userId) {
@@ -803,6 +807,10 @@ class WpojsApiController extends PKPBaseController
             return $this->jsonResponse($request, ['error' => 'User not found'], Response::HTTP_NOT_FOUND);
         }
 
+        if ($refused = $this->refuseProtectedAccount($request, $userId)) {
+            return $refused;
+        }
+
         $user->setPassword($passwordHash);
         $user->setMustChangePassword(false);
         Repo::user()->edit($user, []);
@@ -831,6 +839,10 @@ class WpojsApiController extends PKPBaseController
         $user = Repo::user()->get($userId);
         if (!$user) {
             return $this->jsonResponse($request, ['error' => 'User not found'], Response::HTTP_NOT_FOUND);
+        }
+
+        if ($refused = $this->refuseProtectedAccount($request, $userId)) {
+            return $refused;
         }
 
         // Anonymise all PII and disable account

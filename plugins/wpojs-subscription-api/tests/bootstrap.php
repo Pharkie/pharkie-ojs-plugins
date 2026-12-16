@@ -17,3 +17,9 @@ if (!interface_exists('Illuminate\Contracts\Hashing\Hasher')) {
 
 // Load the class under test
 require_once dirname(__DIR__) . '/WpCompatibleHasher.php';
+
+// Stand-in for OJS's Role constants, then the access-policy class under test.
+if (!class_exists('PKP\\security\\Role')) {
+    require_once __DIR__ . '/stubs/Role.php';
+}
+require_once dirname(__DIR__) . '/WpojsAccessPolicy.php';

@@ -150,6 +150,8 @@ job_runner_max_execution_time = 30
 [wpojs]
 ; api_key_secret is in [security] section (OJS masks it on System Info page)
 allowed_ips = ${WPOJS_ALLOWED_IPS}
+; Proxies whose X-Forwarded-For is believed. Empty = judge the TCP peer.
+trusted_proxies = "${WPOJS_TRUSTED_PROXIES}"
 wp_member_url = ${WPOJS_WP_MEMBER_URL}
 support_email = ${WPOJS_SUPPORT_EMAIL}
 

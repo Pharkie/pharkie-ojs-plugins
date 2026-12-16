@@ -44,7 +44,8 @@ Base URL: `{OJS_BASE_URL}/index.php/{journal_path}/api/v1/wpojs`
 
 All protected endpoints (marked "Auth: Yes" above) enforce dual-layer auth:
 
-1. **IP allowlist** — Client IP must be in `allowed_ips` (OJS `config.inc.php` `[wpojs]` section). Supports exact match (IPv4/IPv6) and CIDR notation (IPv4 only).
+1. **IP allowlist** — Client IP must be in `allowed_ips` (OJS `config.inc.php` `[wpojs]` section). Supports exact match and CIDR notation (IPv4 and IPv6). Behind a reverse proxy, set `trusted_proxies` so the real caller is judged, not the proxy.
+   Password, email and delete requests for staff and administrator accounts are refused (403).
 2. **Bearer token** — `Authorization: Bearer {secret}` header. Compared via `hash_equals()` against the `WPOJS_API_KEY_SECRET` environment variable.
 
 ## Load protection

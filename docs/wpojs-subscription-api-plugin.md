@@ -54,6 +54,7 @@ support_email = "support@example.org"
 |---|---|---|
 | `WPOJS_API_KEY_SECRET` | env var | Shared secret for API authentication. Requests must send `Authorization: Bearer {secret}`. Compared using timing-safe `hash_equals()`. Read from environment to avoid exposure on OJS System Info page. |
 | `allowed_ips` | `[wpojs]` | Comma-separated IPs or CIDR ranges. Requests from other IPs are rejected (403). |
+| `trusted_proxies` | `[wpojs]` | Optional. Addresses, CIDRs or `private`. When the TCP peer is one of these, the client is the last `X-Forwarded-For` hop that is not one, so `allowed_ips` can name the real caller. Unset = the TCP peer is judged. |
 | `wp_member_url` | `[wpojs]` | WordPress membership site URL. Used in UI messages (`{wpUrl}` placeholder). |
 | `support_email` | `[wpojs]` | Support email. Used in paywall hint (`{supportEmail}` placeholder). |
 

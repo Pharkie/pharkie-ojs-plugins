@@ -123,6 +123,8 @@ services:
       OJS_API_KEY_SECRET: ${OJS_API_KEY_SECRET:?OJS_API_KEY_SECRET not set in .env}
       WPOJS_API_KEY_SECRET: ${WPOJS_API_KEY_SECRET:?WPOJS_API_KEY_SECRET not set in .env}
       WPOJS_ALLOWED_IPS: ${WPOJS_ALLOWED_IPS:?WPOJS_ALLOWED_IPS not set in .env}
+      # Proxies whose X-Forwarded-For is believed (addresses, CIDRs, or `private`). Empty = off.
+      WPOJS_TRUSTED_PROXIES: ${WPOJS_TRUSTED_PROXIES:-}
       WPOJS_WP_MEMBER_URL: ${WPOJS_WP_MEMBER_URL:?WPOJS_WP_MEMBER_URL not set in .env}
       WPOJS_SUPPORT_EMAIL: ${WPOJS_SUPPORT_EMAIL:-}
       # Archive mode (plugins/archive-mode): the journal's new home. Empty = off.
