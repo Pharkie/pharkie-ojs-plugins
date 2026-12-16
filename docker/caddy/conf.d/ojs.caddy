@@ -115,6 +115,11 @@
 		# CF-Connecting-IP once the shared Caddy trusts Cloudflare's ranges, and
 		# the connecting address until then; never a value the client wrote.
 		header_up X-Forwarded-For {client_ip}
+
+		# Mark the journal session cookie Secure at the public HTTPS proxy.
+		# Remove the appended flag when OJS already supplied one.
+		header_down Set-Cookie "^(OJSSID=.*)$" "$1; Secure"
+		header_down Set-Cookie "^(OJSSID=.*;[[:blank:]]*(?i:Secure)[[:blank:]]*(?:;.*)?); Secure$" "$1"
 	}
 
 	# Retired items (sea-ojs-private backfill/retired-dois.tsv: joint book reviews
