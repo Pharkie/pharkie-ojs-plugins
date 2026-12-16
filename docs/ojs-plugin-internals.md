@@ -12,9 +12,11 @@ For the full endpoint table, see [ojs-sync-plugin-api.md](ojs-sync-plugin-api.md
 
 Every protected endpoint calls `checkAuth()`, which runs three checks in order:
 
-1. **IP allowlist** (`checkIp`) -- Client IP must match an entry in `allowed_ips` (config.inc.php). Supports exact IPv4/IPv6 addresses and IPv4 CIDR notation (e.g. `172.16.0.0/12`). Uses `REMOTE_ADDR` directly, not `$request->ip()`, to avoid X-Forwarded-For spoofing.
+1. **IP allowlist** (`checkIp`) -- The client IP must match an entry in `allowed_ips` (config.inc.php): exact IPv4/IPv6 addresses or CIDR ranges of either family. The client is the TCP peer (`REMOTE_ADDR`, never `$request->ip()`), unless `trusted_proxies` is set and the peer is one of them: then it is the last `X-Forwarded-For` hop that is not itself a trusted proxy, so a client cannot choose its own address. With `trusted_proxies` unset the peer is judged, as before. Logic and tests: `WpojsAccessPolicy.php`, `tests/AccessPolicyTest.php`.
 2. **Bearer token** (`checkApiKey`) -- The `Authorization: Bearer <token>` header must match the `WPOJS_API_KEY_SECRET` environment variable. The comparison uses `hash_equals()` (timing-safe).
 3. **Load protection** (`checkLoad`) -- See next section.
+
+Password, email and delete requests for a user who holds any role other than reader, author or reviewer, in any context (ended roles included), are refused with 403 and change nothing (an allowlist: new roles fail closed). A WordPress member who is also OJS staff therefore gets a 403 on password and email sync; change that account's OJS details by hand in OJS.
 
 If any check fails, the request is rejected and logged before reaching the endpoint logic. The `/ping` endpoint is the only exception -- it bypasses all auth for reachability probing.
 
@@ -252,8 +254,12 @@ Non-secret settings go in `config.inc.php` under the `[wpojs]` section:
 
 ```ini
 [wpojs]
-; Comma-separated IP allowlist. Supports exact IPs and IPv4 CIDR notation.
+; Comma-separated IP allowlist. Supports exact IPs and CIDR ranges.
 allowed_ips = "203.0.113.10,172.16.0.0/12"
+
+; Proxies whose X-Forwarded-For is believed: addresses, CIDRs, or the word
+; private (RFC 1918, loopback, link-local, ULA). Unset = judge the TCP peer.
+trusted_proxies = "private"
 
 ; WP membership management URL (used in footer message).
 wp_member_url = "https://your-wp-site.example.org/membership"
@@ -266,6 +272,7 @@ support_email = "support@example.org"
 |---|---|---|---|
 | `WPOJS_API_KEY_SECRET` | env var | Yes | Bearer token auth. Must match `WPOJS_API_KEY` on the WP side. |
 | `allowed_ips` | `[wpojs]` | Yes | IP allowlist. Empty = all requests blocked (403). |
+| `trusted_proxies` | `[wpojs]` | No | Proxies whose `X-Forwarded-For` is believed. Unset = the TCP peer is judged (old behaviour). |
 | `wp_member_url` | `[wpojs]` | No | Footer message template (`{wpUrl}` placeholder). Footer hidden if empty. |
 | `support_email` | `[wpojs]` | No | Paywall hint template (`{supportEmail}` placeholder). Hint hidden if empty. |
 
