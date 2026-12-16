@@ -1,0 +1,106 @@
+#!/bin/bash
+# shellcheck disable=SC2012  # ls on names this script made itself
+# Rehearses the OJS files archive checks in backup-ojs-db.sh against a throwaway
+# directory: a copy of the real script with its paths pointed at a temp folder,
+# a fake docker that tars a fake files tree (or misbehaves on request), and
+# shims for the GNU tools the box has and a Mac may not. No network, no box.
+# Usage: scripts/ojs/test-backup-files-check.sh   (exit 0 = all assertions held)
+set -eo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+B="$T/backups"; P="$T/project"; S="$T/bin"; TREE="$T/tree"
+mkdir -p "$B/daily" "$B/weekly" "$P/scripts/ojs" "$S" "$TREE"
+fail() { echo "FAIL: $*"; exit 1; }
+
+# The script under test, with only its two absolute paths changed.
+for f in backup-ojs-db.sh weekly-files-keep.sh files-archive-check.sh; do
+  cp "$HERE/$f" "$P/scripts/ojs/$f"
+done
+sed -i.bak -e "s|^BACKUP_DIR=.*|BACKUP_DIR=\"$B\"|" -e "s|^PROJECT_DIR=.*|PROJECT_DIR=\"$P\"|" "$P/scripts/ojs/backup-ojs-db.sh"
+echo "OJS_DB_PASSWORD=x" > "$P/.env"
+openssl rand -base64 32 > "$B/.backup-key"
+
+# Fake docker. FAKE_MODE picks what the files tar gives back.
+cat > "$S/docker" <<'FAKE'
+#!/bin/bash
+args="$*"
+case "$args" in
+  *"ps --services"*) echo ojs-db; [ -n "$FAKE_NO_OJS" ] || echo ojs ;;
+  *mariadb-dump*) head -c 6000 /dev/urandom | base64 ;;
+  *"exec -T ojs tar"*)
+    case "$FAKE_MODE" in
+      good)     tar czf - -C "$FAKE_TREE" . ;;
+      emptyroot) mkdir -p "$FAKE_TREE.empty/sub"; tar czf - -C "$FAKE_TREE.empty" . ;;
+      truncated) tar czf - -C "$FAKE_TREE" . | head -c 200000 ;;
+      shrunk)   mkdir -p "$FAKE_TREE.small"; echo tiny > "$FAKE_TREE.small/a.txt"; tar czf - -C "$FAKE_TREE.small" . ;;
+    esac ;;
+esac
+FAKE
+# Shims: no waiting on retries; it is always Sunday; GNU find -printf on BSD find.
+printf '#!/bin/bash\nexit 0\n' > "$S/sleep"
+cat > "$S/date" <<'FAKE'
+#!/bin/bash
+[ "$1" = "+%u" ] && echo 7 || exec /bin/date "$@"
+FAKE
+cat > "$S/find" <<'FAKE'
+#!/bin/bash
+a=(); pf=0
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-printf" ]; then pf=1; shift 2; continue; fi
+  a+=("$1"); shift
+done
+if [ $pf = 1 ]; then exec /usr/bin/find "${a[@]}" -exec stat -f '%m %N' {} \; ; fi
+exec /usr/bin/find "${a[@]}"
+FAKE
+chmod +x "$S"/*
+export PATH="$S:$PATH" FAKE_TREE="$TREE"
+
+# A files tree of incompressible content, so a truncated archive is really cut short.
+mkdir -p "$TREE/journals/1/articles"
+for i in 1 2 3 4 5 6; do head -c 50000 /dev/urandom > "$TREE/journals/1/articles/g$i.pdf"; done
+
+run() { local rc=0; FAKE_MODE="$1" "$P/scripts/ojs/backup-ojs-db.sh" >"$T/out" 2>&1 || rc=$?; echo "$rc" > "$T/rc"; }
+files_daily() { ls "$B"/daily/ojs-files-2*.tar.gz.enc 2>/dev/null | tr "\n" " " | sed "s/ $//"; }
+sum() { shasum "$1" | cut -d' ' -f1; }
+
+# 1. A good archive passes, takes its final name, is promoted (Sunday).
+run good
+[ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "good archive: script exited $(cat "$T/rc")"; }
+GOOD=$(files_daily); [ -n "$GOOD" ] && [ "$(echo "$GOOD" | wc -w | tr -d " ")" = 1 ] || fail "good archive: expected one daily file, got: $GOOD"
+GOODSUM=$(sum "$GOOD")
+ls "$B"/weekly/ojs-files-weekly-*.tar.gz.enc >/dev/null 2>&1 || fail "good archive was not promoted to weekly"
+WEEKLY_BEFORE=$(ls "$B"/weekly/ojs-files-weekly-* | sort | tr '\n' ' ')
+grep -q "files backup verified" "$T/out" || fail "no verification line logged"
+echo "ok: good archive passes, saved and promoted"
+
+bad() {
+  local mode="$1" env="$2" want="$3"
+  /bin/sleep 1  # a fresh timestamp for the night
+  if [ -n "$env" ]; then export "${env?}"; fi
+  run "$mode"; [ -z "$env" ] || unset "${env%%=*}"
+  [ "$(cat "$T/rc")" != 0 ] || { cat "$T/out"; fail "$mode: script exited 0 (green night)"; }
+  grep -q "$want" "$T/out" || { cat "$T/out"; fail "$mode: expected log line '$want'"; }
+  [ "$(files_daily)" = "$GOOD" ] || fail "$mode: daily files changed: $(files_daily)"
+  [ "$(sum "$GOOD")" = "$GOODSUM" ] || fail "$mode: the previous good copy was altered"
+  ls "$B"/daily/*.tmp >/dev/null 2>&1 && fail "$mode: a .tmp was left behind"
+  [ "$(ls "$B"/weekly/ojs-files-weekly-* | sort | tr '\n' ' ')" = "$WEEKLY_BEFORE" ] || fail "$mode: weekly dir changed (bad archive promoted)"
+  [ "$(ls "$B"/daily/ojs-2*.sql.gz.enc | wc -l | tr -d ' ')" -ge 2 ] || fail "$mode: the rest of the night (DB dump) did not run"
+  grep -q "OJS files archive was NOT saved" "$T/out" || fail "$mode: no end-of-night failure line"
+  echo "ok: $mode fails the night, previous copy intact, nothing promoted"
+}
+
+# With the shrink check off, the archive check alone must still catch these.
+bad emptyroot "OJS_BACKUP_SHRINK_PERCENT=0" "not one of them a file"
+bad truncated "OJS_BACKUP_SHRINK_PERCENT=0" "could not be decrypted and read back"
+bad shrunk "" "under 50% of it"
+bad good "FAKE_NO_OJS=1" "OJS container not running"
+
+# 5. The override for a real, expected shrink lets a smaller archive through.
+/bin/sleep 1
+OJS_BACKUP_SHRINK_PERCENT=0 run shrunk
+[ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "override: script exited non-zero"; }
+echo "ok: OJS_BACKUP_SHRINK_PERCENT=0 accepts a deliberate shrink"
+
+# 6. No secret in the log.
+grep -q "$(cat "$B/.backup-key")" "$T/out" && fail "key appeared in the log"
+echo "ALL PASSED"

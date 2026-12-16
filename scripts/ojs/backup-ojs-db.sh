@@ -46,6 +46,12 @@ KEEP_WEEKLY_FILES=1
 KEEP_WEEKLY_FILES_UNVERIFIED=2
 # shellcheck source=weekly-files-keep.sh
 source "$(dirname "$0")/weekly-files-keep.sh"
+# shellcheck source=files-archive-check.sh
+source "$(dirname "$0")/files-archive-check.sh"
+# Set when tonight's files archive was skipped or rejected. The failure is
+# DEFERRED to the end so the rest of the night (off-site copy, rotation) still
+# runs, and the script then exits 1 so the heartbeat is not pinged green.
+FILES_FAILED=0
 DRY_RUN=""
 
 for arg in "$@"; do
@@ -244,23 +250,28 @@ if check_container_running ojs; then
   set -e
   if [ "$OPENSSL_RC" -ne 0 ] || [ "$TAR_RC" -gt 1 ]; then
     log "ERROR: files backup pipeline failed (tar=$TAR_RC openssl=$OPENSSL_RC). Removing."
-    rm -f "$OJS_FILES_TMP"
-    exit 1
-  fi
-
-  FILES_SIZE=$(stat -c%s "$OJS_FILES_TMP" 2>/dev/null || stat -f%z "$OJS_FILES_TMP" 2>/dev/null)
-  FILES_ELAPSED=$(( $(date +%s) - FILES_START ))
-  log "Files backup complete: $(numfmt --to=iec "$FILES_SIZE" 2>/dev/null || echo "${FILES_SIZE}B"), ${FILES_ELAPSED}s"
-
-  if [ "$FILES_SIZE" -lt 100 ]; then
-    log "WARNING: Files backup suspiciously small ($FILES_SIZE bytes). Removing."
-    rm -f "$OJS_FILES_TMP"
+    rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
   else
-    mv "$OJS_FILES_TMP" "$OJS_FILES_DUMP"
-    log "Files backup saved: $OJS_FILES_DUMP"
+    FILES_SIZE=$(stat -c%s "$OJS_FILES_TMP" 2>/dev/null || stat -f%z "$OJS_FILES_TMP" 2>/dev/null)
+    FILES_ELAPSED=$(( $(date +%s) - FILES_START ))
+    log "Files backup complete: $(numfmt --to=iec "$FILES_SIZE" 2>/dev/null || echo "${FILES_SIZE}B"), ${FILES_ELAPSED}s"
+
+    # Judged while still named .tmp: a bad archive never takes the final name, so
+    # it cannot replace the good daily copy, be promoted to weekly or go off site.
+    if ! files_size_ok "$FILES_SIZE" "$DAILY_DIR" "ojs-files-2*.tar.gz.enc" 100 "files backup"; then
+      log "ERROR: files backup failed the size check. Removing."
+      rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
+    elif ! files_tar_ok "$OJS_FILES_TMP" "files backup"; then
+      log "ERROR: files backup failed the archive check. Removing."
+      rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
+    else
+      mv "$OJS_FILES_TMP" "$OJS_FILES_DUMP"
+      log "Verified and saved: $OJS_FILES_DUMP"
+    fi
   fi
 else
-  log "WARNING: OJS container not running — skipping files backup"
+  log "ERROR: OJS container not running, no files backup tonight"
+  FILES_FAILED=1
 fi
 
 # --- Promote Sunday dumps to weekly ---
@@ -346,7 +357,11 @@ rotate "$WEEKLY_DIR" "ojs-files-weekly-*.tar.gz.enc" "$files_keep" "weekly OJS f
 # cron line pings the Better Stack heartbeat on this exit status and nothing
 # else reads the log. Each is named separately because they mean different
 # things and want different responses.
-if [ "$R2_FATAL" -ne 0 ] || [ "$EXPIRY_CAPPED" -ne 0 ]; then
+if [ "$R2_FATAL" -ne 0 ] || [ "$EXPIRY_CAPPED" -ne 0 ] || [ "$FILES_FAILED" -ne 0 ]; then
+  if [ "$FILES_FAILED" -ne 0 ]; then
+    log "ERROR: backup FAILED: tonight's OJS files archive was NOT saved (see above)."
+    log "       The previous good copy is untouched; the files have no newer backup."
+  fi
   if [ "$R2_FATAL" -ne 0 ]; then
     log "ERROR: backup FAILED — everything was written and verified on this box,"
     log "       but the off-site step failed (see its ERROR line above for which"
