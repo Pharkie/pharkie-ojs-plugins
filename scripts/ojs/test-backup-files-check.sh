@@ -42,6 +42,8 @@ cat > "$S/date" <<'FAKE'
 #!/bin/bash
 [ "$1" = "+%u" ] && echo 7 || exec /bin/date "$@"
 FAKE
+# Only where find has no -printf (BSD): on Linux, `stat -f` means file-system status.
+if ! find /dev/null -printf x >/dev/null 2>&1; then
 cat > "$S/find" <<'FAKE'
 #!/bin/bash
 a=(); pf=0
@@ -52,6 +54,7 @@ done
 if [ $pf = 1 ]; then exec /usr/bin/find "${a[@]}" -exec stat -f '%m %N' {} \; ; fi
 exec /usr/bin/find "${a[@]}"
 FAKE
+fi
 chmod +x "$S"/*
 export PATH="$S:$PATH" FAKE_TREE="$TREE"
 
@@ -94,6 +97,18 @@ bad emptyroot "OJS_BACKUP_SHRINK_PERCENT=0" "not one of them a file"
 bad truncated "OJS_BACKUP_SHRINK_PERCENT=0" "could not be decrypted and read back"
 bad shrunk "" "under 50% of it"
 bad good "FAKE_NO_OJS=1" "OJS container not running"
+
+# 5b. Fail closed: a typo in the override, or an empty size, rejects.
+/bin/sleep 1
+bad good "OJS_BACKUP_SHRINK_PERCENT=off" "is not a whole number"
+(
+  log() { echo "$*"; }; KEY_FILE=/dev/null
+  # shellcheck source=files-archive-check.sh
+  source "$HERE/files-archive-check.sh"
+  if files_size_ok "" "$B/daily" "ojs-files-2*.tar.gz.enc" 100 x >/dev/null; then exit 1; fi
+  if files_size_ok "12ab" "$B/daily" "ojs-files-2*.tar.gz.enc" 100 x >/dev/null; then exit 1; fi
+) || fail "an empty or non-numeric size passed files_size_ok"
+echo "ok: empty or non-numeric size and a non-numeric override fail closed"
 
 # 5. The override for a real, expected shrink lets a smaller archive through.
 /bin/sleep 1

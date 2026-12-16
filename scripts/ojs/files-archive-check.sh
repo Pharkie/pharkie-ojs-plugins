@@ -29,11 +29,21 @@ files_previous_size() {
 
 files_size_ok() {
   local size="$1" dir="$2" pattern="$3" floor="$4" label="$5" prev min
+  # Fail closed: a size that is empty or not a number must reject, never pass
+  # (a `[ "" -lt 100 ]` is a test error, which `if` reads as false).
+  case "$size" in
+    ''|*[!0-9]*) log "  $label REJECTED: size '$size' is not a number"; return 1 ;;
+  esac
+  case "$SHRINK_PERCENT" in
+    ''|*[!0-9]*) log "  $label REJECTED: OJS_BACKUP_SHRINK_PERCENT='$SHRINK_PERCENT' is not a whole number"; return 1 ;;
+  esac
   if [ "$size" -lt "$floor" ]; then
     log "  $label REJECTED: $size bytes, below the $floor-byte floor"
     return 1
   fi
   [ "$SHRINK_PERCENT" -le 0 ] && return 0
+  # The baseline is the newest kept archive, so this catches a sudden collapse,
+  # not a slow decline.
   prev=$(files_previous_size "$dir" "$pattern")
   [ "$prev" -le 0 ] && return 0
   min=$(( prev * SHRINK_PERCENT / 100 ))
@@ -47,24 +57,30 @@ files_size_ok() {
 }
 
 files_tar_ok() {
-  local file="$1" label="$2" listing total regular rc_openssl rc_tar errexit
+  local file="$1" label="$2" out counts rcs rc_openssl rc_tar total regular errexit
   # Restore the caller's errexit rather than assuming it was on.
   case "$-" in *e*) errexit=1 ;; *) errexit=0 ;; esac
-  listing=$(mktemp)
   set +e
-  openssl enc -aes-256-cbc -d -pbkdf2 -pass file:"$KEY_FILE" -in "$file" 2>/dev/null \
-    | tar tzvf - > "$listing" 2>/dev/null
-  local TARC=("${PIPESTATUS[@]}")
+  # Counts come straight from the pipe (no list written to disk). stderr of
+  # openssl and tar is left to the backup log so a failure says why; it carries
+  # messages, never file contents or the key.
+  out=$(openssl enc -aes-256-cbc -d -pbkdf2 -pass file:"$KEY_FILE" -in "$file" \
+    | tar tzvf - \
+    | awk '{t++} /^-/{r++} END{print t+0, r+0}'
+    echo "rc ${PIPESTATUS[0]} ${PIPESTATUS[1]}")
   if [ "$errexit" = "1" ]; then set -e; fi
-  rc_openssl=${TARC[0]}; rc_tar=${TARC[1]}
-  total=$(wc -l < "$listing" 2>/dev/null || echo 0)
-  regular=$(grep -c '^-' "$listing" 2>/dev/null || true)
-  rm -f "$listing"
+  counts=$(echo "$out" | sed -n 1p)
+  rcs=$(echo "$out" | sed -n 2p)
+  rc_openssl=$(echo "$rcs" | cut -d' ' -f2); rc_tar=$(echo "$rcs" | cut -d' ' -f3)
+  total=${counts% *}; regular=${counts#* }
+  case "$rc_openssl$rc_tar$total$regular" in
+    ''|*[!0-9]*) log "  $label REJECTED: read-back gave no usable result"; return 1 ;;
+  esac
   if [ "$rc_openssl" -ne 0 ] || [ "$rc_tar" -ne 0 ]; then
     log "  $label REJECTED: could not be decrypted and read back (openssl=$rc_openssl tar=$rc_tar)"
     return 1
   fi
-  if [ "${regular:-0}" -lt 1 ]; then
+  if [ "$regular" -lt 1 ]; then
     log "  $label REJECTED: $total entries and not one of them a file"
     return 1
   fi
