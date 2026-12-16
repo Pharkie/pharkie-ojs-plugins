@@ -45,7 +45,8 @@ Base URL: `{OJS_BASE_URL}/index.php/{journal_path}/api/v1/wpojs`
 All protected endpoints (marked "Auth: Yes" above) enforce dual-layer auth:
 
 1. **IP allowlist** — Client IP must be in `allowed_ips` (OJS `config.inc.php` `[wpojs]` section). Supports exact match and CIDR notation (IPv4 and IPv6). Behind a reverse proxy, set `trusted_proxies` so the real caller is judged, not the proxy.
-   Password, email and delete requests for staff and administrator accounts are refused (403).
+   Password, email and delete requests for any account holding a role other than reader, author or reviewer are refused (403); such accounts (staff who are also WordPress members) are changed by hand in OJS.
+   With `trusted_proxies` set, drop any wide private range from `allowed_ips` in the same change and list the one exact caller: a malformed or missing header makes the proxy's own address the client, which a private range would admit. `private` trusts every container on the Docker networks; pinning the proxy's exact address is better.
 2. **Bearer token** — `Authorization: Bearer {secret}` header. Compared via `hash_equals()` against the `WPOJS_API_KEY_SECRET` environment variable.
 
 ## Load protection

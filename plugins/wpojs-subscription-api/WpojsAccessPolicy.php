@@ -127,41 +127,34 @@ class WpojsAccessPolicy
     }
 
     /**
-     * Role ids whose accounts the sync API may never change: site admin,
-     * manager, sub-editor, assistant, and subscription manager (who can edit
-     * every subscription). Readers, authors and reviewers are what the
-     * WordPress sync creates and updates, so they stay allowed.
+     * The only roles the sync may change an account for: reader, author and
+     * reviewer (what the WordPress sync creates and updates). An allowlist,
+     * so any other or newer role fails closed.
      *
      * @return int[]
      */
-    public static function protectedRoleIds(): array
+    public static function syncableRoleIds(): array
     {
         $role = '\\PKP\\security\\Role';
-        // The four core staff roles must exist (a missing one is an error, so
-        // the request fails closed). Subscription manager is added if this
-        // OJS version defines it.
-        $ids = [
-            constant($role . '::ROLE_ID_SITE_ADMIN'),
-            constant($role . '::ROLE_ID_MANAGER'),
-            constant($role . '::ROLE_ID_SUB_EDITOR'),
-            constant($role . '::ROLE_ID_ASSISTANT'),
+        return [
+            constant($role . '::ROLE_ID_READER'),
+            constant($role . '::ROLE_ID_AUTHOR'),
+            constant($role . '::ROLE_ID_REVIEWER'),
         ];
-        if (defined($role . '::ROLE_ID_SUBSCRIPTION_MANAGER')) {
-            $ids[] = constant($role . '::ROLE_ID_SUBSCRIPTION_MANAGER');
-        }
-        return $ids;
     }
 
     /**
-     * The refusal reason for a user holding these role ids (in any
-     * context), or null when the account may be changed.
+     * The refusal reason, or null when the account may be changed: every role
+     * the user holds (any context, ended roles included) must be reader,
+     * author or reviewer.
      *
-     * @param int[] $roleIds
+     * @param array<int|string> $roleIds
      */
     public static function protectedAccountReason(array $roleIds): ?string
     {
-        if (array_intersect(array_map('intval', $roleIds), self::protectedRoleIds()) !== []) {
-            return 'Refused: this account holds a staff or administrator role, and the sync API never changes those accounts';
+        $other = array_diff(array_map('intval', $roleIds), self::syncableRoleIds());
+        if ($other !== []) {
+            return 'Refused: this account holds a role other than reader, author or reviewer, and the sync API never changes those accounts';
         }
         return null;
     }

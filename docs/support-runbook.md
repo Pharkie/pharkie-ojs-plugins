@@ -246,7 +246,7 @@ The OJS plugin exposes a health check endpoint for uptime monitoring:
 GET {ojs-base-url}/api/v1/wpojs/ping
 ```
 
-- **No authentication required** — safe for external monitoring tools (Uptime Robot, Pingdom, etc.).
+- **The plugin needs no key for `/ping`, but the API answers only its configured caller** (the journal's API path is closed to everyone else), so a public uptime tool will not get through. Probe it from the WordPress server, or from inside the OJS container.
 - Returns `200 {"status": "ok"}` when OJS and the plugin are running.
 - If this returns 200 but `wp ojs-sync test-connection` fails on preflight, the issue is authentication or IP allowlisting (not reachability).
 

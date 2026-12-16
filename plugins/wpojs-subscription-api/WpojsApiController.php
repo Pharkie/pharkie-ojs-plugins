@@ -119,8 +119,9 @@ class WpojsApiController extends PKPBaseController
     }
 
     /**
-     * Refuse changes to staff and administrator accounts. Looks at every
-     * user group the user is in, in any context (a site admin has none).
+     * Refuse changes to any account holding a role other than reader, author
+     * or reviewer. Looks at every user group the user is in, in any context,
+     * ended memberships included.
      * Returns a 403 response, or null when the account may be changed.
      */
     private function refuseProtectedAccount(Request $request, int $userId): ?JsonResponse

@@ -142,13 +142,13 @@ class AccessPolicyTest extends TestCase
     public function testStaffPasswordPutIs403AndHashUnchanged(): void
     {
         $users = [
-            1 => ['roles' => [], 'hash' => 'old-admin'],                 // site admin: no context group in some installs
             2 => ['roles' => [Role::ROLE_ID_SITE_ADMIN], 'hash' => 'old-admin'],
             3 => ['roles' => [Role::ROLE_ID_MANAGER], 'hash' => 'old-mgr'],
             4 => ['roles' => [Role::ROLE_ID_READER, Role::ROLE_ID_SUB_EDITOR], 'hash' => 'old-ed'],
             5 => ['roles' => [Role::ROLE_ID_ASSISTANT], 'hash' => 'old-asst'],
+            6 => ['roles' => [Role::ROLE_ID_READER, 0x00ABCDEF], 'hash' => 'old-unknown'], // unknown role fails closed
         ];
-        foreach ([2, 3, 4, 5] as $id) {
+        foreach ([2, 3, 4, 5, 6] as $id) {
             $before = $users[$id]['hash'];
             [$status, $hash] = $this->putPassword($users, $id, 'attacker-hash');
             $this->assertSame(403, $status, "user $id");
@@ -169,7 +169,7 @@ class AccessPolicyTest extends TestCase
     public function testRefusalNamesTheReason(): void
     {
         $this->assertStringContainsString(
-            'staff or administrator',
+            'other than reader',
             (string) Policy::protectedAccountReason([Role::ROLE_ID_MANAGER])
         );
     }
@@ -177,6 +177,7 @@ class AccessPolicyTest extends TestCase
     public function testRoleIdsAreStringsFromTheDatabaseToo(): void
     {
         $this->assertNotNull(Policy::protectedAccountReason(['16']));
+        $this->assertNotNull(Policy::protectedAccountReason(['1048576', '16']));
         $this->assertNull(Policy::protectedAccountReason(['1048576']));
     }
 }

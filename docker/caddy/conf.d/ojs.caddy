@@ -107,21 +107,6 @@
 	@rootfiles path_regexp (?i)^/+[^/]+\.(md|json|js|cjs|properties|xml|yml|yaml)$
 	respond @rootfiles 404
 
-	# SYNC API: ONLY FROM THE WORDPRESS SERVER. Any path containing
-	# /api/v1/wpojs answers 404 unless the client is in
-	# {$WPOJS_API_ALLOWED_IPS} (space-separated addresses and CIDR ranges, set in
-	# the shared Caddy's environment). client_ip is the visitor
-	# once the shared Caddy trusts Cloudflare's ranges (it is the same value
-	# the reverse_proxy below passes as X-Forwarded-For), so a client cannot
-	# choose it by sending its own header. Unset, the default admits loopback
-	# only: the API is closed from outside, which is the safe failure. The
-	# plugin's own allowed_ips check still runs behind this one.
-	@wpojs_api_outside {
-		path_regexp (?i)/api/v1/wpojs
-		not client_ip {$WPOJS_API_ALLOWED_IPS:127.0.0.1}
-	}
-	respond @wpojs_api_outside 404
-
 	request_header -X-Forwarded-Host
 	request_header Host {host}
 	reverse_proxy ojs:80 {

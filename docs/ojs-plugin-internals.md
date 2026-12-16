@@ -16,7 +16,7 @@ Every protected endpoint calls `checkAuth()`, which runs three checks in order:
 2. **Bearer token** (`checkApiKey`) -- The `Authorization: Bearer <token>` header must match the `WPOJS_API_KEY_SECRET` environment variable. The comparison uses `hash_equals()` (timing-safe).
 3. **Load protection** (`checkLoad`) -- See next section.
 
-Password, email and delete requests for a user who holds a site-admin, manager, sub-editor, assistant or subscription-manager role in any context are refused with 403 and change nothing; readers, authors and reviewers (what the sync creates) are unaffected.
+Password, email and delete requests for a user who holds any role other than reader, author or reviewer, in any context (ended roles included), are refused with 403 and change nothing (an allowlist: new roles fail closed). A WordPress member who is also OJS staff therefore gets a 403 on password and email sync; change that account's OJS details by hand in OJS.
 
 If any check fails, the request is rejected and logged before reaching the endpoint logic. The `/ping` endpoint is the only exception -- it bypasses all auth for reachability probing.
 
