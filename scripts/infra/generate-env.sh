@@ -29,15 +29,23 @@ fi
 echo "Generating $ENV_FILE from $ENV_TEMPLATE..."
 cp "$ENV_TEMPLATE" "$ENV_FILE"
 
+# BSD sed requires an argument for -i; GNU sed accepts -i alone.
+SED_IN_PLACE=(-i '')
+if sed --version >/dev/null 2>&1; then
+  SED_IN_PLACE=(-i)
+fi
+
 # --- Helper: generate a random value and fill an empty variable ---
 fill_empty() {
   local var="$1"
   local value="$2"
   # Match lines where VAR= is followed by nothing or only whitespace/comment
   # Only replace if the value part is empty (VAR= or VAR=   # comment)
-  if grep -qE "^${var}=\s*(#.*)?$" "$ENV_FILE"; then
+  if grep -qE "^${var}=[[:space:]]*(#.*)?$" "$ENV_FILE"; then
     # Preserve any inline comment
-    sed -i "s|^${var}=\s*\(#.*\)\?$|${var}=${value}|" "$ENV_FILE"
+    sed -E "${SED_IN_PLACE[@]}" \
+      -e "s|^${var}=[[:space:]]*(#.*)$|${var}=${value} \1|" \
+      -e "s|^${var}=[[:space:]]*$|${var}=${value}|" "$ENV_FILE"
   fi
 }
 
