@@ -31,9 +31,24 @@ Everything between (`pipe2` → `pipe6`) is unchanged.
   edition, not the Amazon/print one — that has a wraparound cover and different
   trim.
 - Python with `pymupdf`, `beautifulsoup4` and `requests`. The devcontainer has
-  these; on a bare host, `python3 -m venv .venv && .venv/bin/pip install pymupdf
-  beautifulsoup4 requests`.
+  these. For local bare-host work, use the Python 3.15 version pinned in
+  `.python-version`.
 - The dev OJS stack running (`docker compose up -d`).
+
+On a fresh bare-host checkout, with `uv` installed, run from the repository root:
+
+```bash
+uv python install --no-bin 3.15
+uv venv --managed-python .venv
+source .venv/bin/activate
+uv pip install pymupdf beautifulsoup4 requests pytest pyyaml
+python3 --version
+```
+
+The version check should report Python 3.15.x. Keep the virtual environment
+active for the `python3` commands below. This environment is local to the
+checkout. If `.venv` already exists with a different Python version, create
+and activate a separate environment or recreate your own before continuing.
 
 No API key is needed. `pipe1d` does not call a model.
 
