@@ -46,6 +46,10 @@ Issues marked **[reported]** were filed upstream. Others were found by other use
 | 36 | Galley upload replaces the live file instantly; Cancel doesn't revert | UX design flaw | Recovery via `submission_file_revisions`; editor guidance |
 | 37 | Issue PDF galleys duplicate article content; article fixes miss them | Gotcha | Replace every on-disk copy of the issue PDF too |
 | 38 | pipe4b cache hits reused stale ref_id — DOI on wrong reference | Tooling bug | Cache rows re-stamped with current ref_id |
+| 39 | Two heavy jobs running together took the server down | Ops | Run imports and deployments one at a time |
+| 40 | Running pipe4 alone moved citations between articles | Tooling bug | Run pipe3 before pipe4 and check counts per article |
+| 41 | Sessions and search indexes pushed the database past 2 GB | Ops | Removed old anonymous sessions and rebuilt both tables |
+| 42 | Author name changes left stale copies and exposed remote tooling faults | Gotcha | Fixed path and copy handling and documented the remaining steps |
 | 43 | Every secret lives in a web-root file guarded by one comment line | By design (PKP) | None upstream; guarded here (#48) |
 
 ## Install bugs
