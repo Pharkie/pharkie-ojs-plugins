@@ -277,14 +277,14 @@ if [ -z "$SKIP_SETUP" ]; then
   echo "$(phase_time) Setup complete."
 fi
 
-# --- Ensure backup cron is installed ---
-# install-backup-cron.sh writes the line with its heartbeat ping, from
-# BETTERSTACK_HB_OJS_BACKUP in the box's .env, and leaves an existing line alone.
+# --- Check backup cron ---
+# Root installs or migrates the backup line with its heartbeat ping. The deploy
+# user can list root's crontab to check an existing entry.
 echo "--- Checking backup cron ---"
 $SSH_CMD "
   chmod +x $REMOTE_DIR/scripts/ojs/backup-ojs-db.sh 2>/dev/null
   if [ -f $REMOTE_DIR/scripts/ojs/install-backup-cron.sh ]; then
-    bash $REMOTE_DIR/scripts/ojs/install-backup-cron.sh || echo 'WARNING: the backup cron could not be checked (see above).'
+    bash $REMOTE_DIR/scripts/ojs/install-backup-cron.sh || echo 'WARNING: the backup cron could not be checked (see above). Root must perform any required installation or migration.'
   else
     echo '[skip] install-backup-cron.sh not found, skipping cron.'
   fi

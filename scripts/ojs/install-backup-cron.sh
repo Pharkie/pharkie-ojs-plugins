@@ -1,8 +1,10 @@
 #!/bin/bash
 # Install the nightly backup line in root's crontab, with its heartbeat ping.
-# Runs ON the VPS. Called by scripts/infra/deploy.sh (as the deploy user, which
-# may `sudo crontab`) and by scripts/infra/pull-ojs-backup.sh --install-cron (as
-# root). Safe to run again: a crontab that already has the line is left alone.
+# Runs ON the VPS. Root installs or migrates the line, including when using
+# scripts/infra/pull-ojs-backup.sh --install-cron with a root SSH login.
+# The deploy user can list root's crontab with `sudo crontab -l` to check the
+# existing entry. Install or migrate as root before deploying as deploy.
+# Safe to run again: a crontab with the current line is left alone.
 #
 # The line it writes:
 #   0 3 * * * <project>/scripts/ojs/backup-ojs-db.sh >> /opt/backups/ojs/backup.log 2>&1 && curl -sf <hb> > /dev/null || curl -sf <hb>/fail > /dev/null
@@ -23,7 +25,7 @@ BACKUP_SCRIPT="$PROJECT_DIR/scripts/ojs/backup-ojs-db.sh"
 CURRENT_PATH="scripts/ojs/backup-ojs-db.sh"
 LEGACY_PATH="scripts/backup-ojs-db.sh"
 
-# Root's crontab: directly as root, through sudo as the deploy user.
+# Root reads and writes its crontab directly; deploy can only list it via sudo.
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
 
@@ -62,7 +64,7 @@ if printf '%s\n' "$CRONTAB_CURRENT" | grep -qF "$CURRENT_PATH"; then
   if ! printf '%s\n' "$INSTALLED" | grep -qF "curl"; then
     echo "WARNING: that line pings no heartbeat, so the backup heartbeat will go down."
     echo "         Set BETTERSTACK_HB_OJS_BACKUP in $ENV_FILE, remove the line"
-    echo "         (scripts/infra/pull-ojs-backup.sh --remove-cron), and install it again."
+    echo "         and reinstall the line as root (see scripts/infra/pull-ojs-backup.sh)."
   fi
   exit 0
 fi

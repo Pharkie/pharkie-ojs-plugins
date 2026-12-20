@@ -441,7 +441,7 @@ BACKUP_CRON=$($SSH_CMD "sudo crontab -l 2>/dev/null | grep -F 'backup-ojs-db.sh'
 if [ -n "$BACKUP_CRON" ]; then
   pass "Backup cron installed"
 else
-  fail "Backup cron not installed (run: scripts/infra/pull-ojs-backup.sh --install-cron)"
+  fail "Backup cron not installed (run as root on the VPS: scripts/ojs/install-backup-cron.sh)"
 fi
 
 BACKUP_KEY=$($SSH_CMD "test -f /opt/backups/ojs/.backup-key && echo 'exists' || echo 'missing'")
