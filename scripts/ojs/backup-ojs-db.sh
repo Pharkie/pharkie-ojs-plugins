@@ -72,7 +72,7 @@ check_container_running() {
     out=$(docker compose -f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.staging.yml" \
       ps --services --status running 2>&1)
     rc=$?
-    if [ $rc -eq 0 ] && echo "$out" | grep -qx "$service"; then
+    if [ $rc -eq 0 ] && grep -qx "$service" <<< "$out"; then
       return 0
     fi
     if [ $attempt -lt $max ]; then
