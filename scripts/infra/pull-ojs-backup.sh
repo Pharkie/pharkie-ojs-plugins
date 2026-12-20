@@ -8,6 +8,7 @@
 #   scripts/infra/pull-ojs-backup.sh --list              # List available backups on VPS
 #   scripts/infra/pull-ojs-backup.sh --install-cron      # Install daily cron job on VPS
 #   scripts/infra/pull-ojs-backup.sh --remove-cron       # Remove cron job from VPS
+# Both cron management options require a root SSH login.
 #   scripts/infra/pull-ojs-backup.sh --decrypt=FILE      # Decrypt a pulled backup (needs --key=)
 #   scripts/infra/pull-ojs-backup.sh --host=sea-live     # Explicit SSH host (default: sea-live)
 #   scripts/infra/pull-ojs-backup.sh --dest=./backups    # Local destination (default: backups/ojs/)

@@ -18,8 +18,8 @@
 # and the weekly files tarball also in R2 for 84 days.
 # Backups stored in /opt/backups/ojs/
 #
-# Cron (written into root's crontab by scripts/ojs/install-backup-cron.sh, which
-# deploy.sh and pull-ojs-backup.sh --install-cron both run; <hb> is
+# Cron (installed by root using scripts/ojs/install-backup-cron.sh, checked by
+# deploy.sh; <hb> is
 # BETTERSTACK_HB_OJS_BACKUP from .env, and this script's exit status is the ping):
 #   0 3 * * * /opt/pharkie-ojs-plugins/scripts/ojs/backup-ojs-db.sh >> /opt/backups/ojs/backup.log 2>&1 && curl -sf <hb> > /dev/null || curl -sf <hb>/fail > /dev/null
 #

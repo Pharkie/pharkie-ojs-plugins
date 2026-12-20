@@ -148,7 +148,7 @@ fi
 # Sudoers for limited commands
 cat > "/etc/sudoers.d/$DEPLOY_USER" <<'SUDOEOF'
 # Managed by provision-vps.sh — do not edit manually
-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart ssh, /usr/bin/systemctl restart docker, /usr/sbin/ufw, /usr/bin/crontab, /usr/sbin/shutdown
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart ssh, /usr/bin/systemctl restart docker, /usr/sbin/ufw, /usr/bin/crontab -l, /usr/sbin/shutdown
 SUDOEOF
 chmod 440 "/etc/sudoers.d/$DEPLOY_USER"
 echo "[ok] Sudoers configured for '$DEPLOY_USER'."
