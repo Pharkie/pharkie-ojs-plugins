@@ -43,6 +43,9 @@ Usage:
     # Author-name fix that appears in the article text too (the usual case):
     ... --article 3 --galleys --confirm
 
+    # Replace only one existing PDF galley (no metadata or search changes):
+    ... --article 3 --galleys --pdf-only --confirm
+
     # Skip the scoped reindex (e.g. batching several patches):
     ... --confirm --no-reindex
 
@@ -176,13 +179,15 @@ def jats_text(el):
     return norm(''.join(el.itertext())) if el is not None else ''
 
 
-def load_jats(toc_path, only_index=None):
+def load_jats(toc_path, only_index=None, pdf_only=False):
     """Read publisher-id, title, abstract and contribs from each JATS file."""
     toc = load_toc(toc_path)
     articles = []
     for i, art in enumerate(toc['articles'], 1):
         if only_index is not None and i != only_index:
             continue
+        if pdf_only and not art.get('split_pdf'):
+            raise ValueError(f'article {i} has no split_pdf')
         jats_path = os.path.splitext(art['split_pdf'])[0] + '.jats.xml'
         # split_pdf paths are repo-root-relative (like pipe6 reads them), not
         # toc-dir-relative; fall back to the toc dir only if root-relative
@@ -191,7 +196,10 @@ def load_jats(toc_path, only_index=None):
             jats_path = os.path.join(os.path.dirname(os.path.abspath(toc_path)),
                                      jats_path)
         tree = ET.parse(jats_path)
-        pid_el = tree.find('.//{*}article-id[@pub-id-type="publisher-id"]')
+        pid_elements = tree.findall('.//{*}article-id[@pub-id-type="publisher-id"]')
+        if pdf_only and len(pid_elements) != 1:
+            raise ValueError(f'{jats_path}: expected exactly one publisher-id')
+        pid_el = pid_elements[0] if pid_elements else None
         publisher_id = (pid_el.text or '').strip() if pid_el is not None else ''
         if not publisher_id:
             print(f'ERROR: no publisher-id in {os.path.basename(jats_path)} — '
@@ -830,6 +838,37 @@ def run_spec(args):
         sys.exit(1)
 
 
+def run_pdf_only(args):
+    """Replace a single PDF without touching metadata, HTML, JATS or search."""
+    try:
+        articles = load_jats(args.toc_json, args.article, pdf_only=True)
+        if len(articles) != 1:
+            raise ValueError(f'no article at toc position {args.article}')
+        art = articles[0]
+        if art['submission_id'] <= 0:
+            raise ValueError('publisher-id must be a positive submission id')
+        local = resolve_pdf(art['galley_sources']['application/pdf'])
+    except (OSError, ET.ParseError, KeyError, ValueError) as e:
+        raise SystemExit(f'ERROR: PDF source could not be resolved, nothing written: {e}')
+
+    galleys = fetch_galleys(args.target, [art['submission_id']])
+    pdfs = [(label, dest) for label, dest, mime in galleys.get(art['submission_id'], [])
+            if mime == 'application/pdf']
+    if len(pdfs) != 1:
+        raise SystemExit(f'ERROR: expected one PDF galley for submission '
+                         f'{art["submission_id"]}, found {len(pdfs)}; nothing written')
+    label, dest = pdfs[0]
+    if dest.endswith('/'):
+        raise SystemExit('ERROR: missing PDF galley file path, nothing written')
+    desc = (f"[{art['n']:02d}] {art['label']}: {label} galley "
+            f"({os.path.basename(art['galley_sources']['application/pdf'])} -> {dest})")
+    print(f'PDF-only replacement on {args.target}:\n  {desc}')
+    if not args.confirm:
+        print('\nDRY RUN — nothing written. Re-run with --confirm.')
+        return
+    replace_galley_files(args.target, [(local, dest, desc)])
+
+
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -847,6 +886,9 @@ def main():
     ap.add_argument('--galleys', action='store_true',
                     help='also replace galley files (PDF/HTML/JATS) for every '
                          'article in scope from the regenerated local outputs')
+    ap.add_argument('--pdf-only', action='store_true',
+                    help='replace only the PDF, requires --article and --galleys; '
+                         'skip all metadata changes and search reindex')
     ap.add_argument('--no-reindex', action='store_true',
                     help='skip the scoped search reindex after patching')
     args = ap.parse_args()
@@ -854,6 +896,11 @@ def main():
         ap.error('give a toc.json or --spec, not both')
     if args.target == 'rehearse' and not args.spec:
         ap.error('--target rehearse is for --spec only')
+    if args.pdf_only:
+        if args.spec or not args.galleys or args.article is None or args.article < 1:
+            ap.error('--pdf-only requires toc.json, --galleys and a positive --article')
+        run_pdf_only(args)
+        return
     if args.spec:
         if args.galleys or args.article is not None:
             ap.error('--galleys and --article apply to toc.json mode only')
