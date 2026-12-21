@@ -103,10 +103,11 @@ else
   fail "OJS plugin ping failed" "${PING:-<empty — SSH or container may be down>}"
 fi
 
-# 2b. OJS preflight. The keyed calls go to http://ojs:80 from inside the ojs
-# container, not to localhost: the API's IP allowlist (WPOJS_ALLOWED_IPS) admits
-# the Docker network, and the container's own address on it is in that range.
-PREFLIGHT=$(remote "$COMPOSE exec -T ojs curl -sf -H 'Authorization: Bearer $API_KEY' http://ojs:80/index.php/$OJS_JOURNAL_PATH/api/v1/wpojs/preflight") || PREFLIGHT=""
+# 2b. OJS preflight. The keyed calls go to http://localhost:80 from inside the
+# ojs container, like the ping above: the request's peer is then loopback
+# (127.0.0.1), which the API's IP allowlist (WPOJS_ALLOWED_IPS) admits whatever
+# address the container has on the Docker network.
+PREFLIGHT=$(remote "$COMPOSE exec -T ojs curl -sf -H 'Authorization: Bearer $API_KEY' http://localhost:80/index.php/$OJS_JOURNAL_PATH/api/v1/wpojs/preflight") || PREFLIGHT=""
 if echo "$PREFLIGHT" | grep -q '"compatible":true'; then
   CHECKS=$(echo "$PREFLIGHT" | grep -o '"ok":true' | wc -l)
   pass "Preflight passes ($CHECKS checks OK)"
@@ -120,7 +121,7 @@ fi
 echo ""
 echo "--- Subscription Config ---"
 
-SUB_TYPES=$(remote "$COMPOSE exec -T ojs curl -sf -H 'Authorization: Bearer $API_KEY' http://ojs:80/index.php/$OJS_JOURNAL_PATH/api/v1/wpojs/subscription-types") || SUB_TYPES=""
+SUB_TYPES=$(remote "$COMPOSE exec -T ojs curl -sf -H 'Authorization: Bearer $API_KEY' http://localhost:80/index.php/$OJS_JOURNAL_PATH/api/v1/wpojs/subscription-types") || SUB_TYPES=""
 TYPE_COUNT=$(echo "$SUB_TYPES" | grep -o '"id"' | wc -l)
 if [ "$TYPE_COUNT" -gt "0" ]; then
   pass "$TYPE_COUNT subscription type(s) configured"

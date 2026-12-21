@@ -68,11 +68,12 @@ echo "--- Sync API ---"
 # wpojs API for every member who joins, renews or lapses. These checks prove,
 # without writing anything, that the API is up, takes the key, reaches the
 # journal's users, and refuses a caller without the key. They run from inside
-# the ojs container against http://ojs:80, which the IP allowlist admits.
+# the ojs container against http://localhost:80, so the peer is loopback, which
+# the IP allowlist admits.
 #
 # The address below cannot exist (.invalid is reserved, RFC 2606), so the
 # lookup must come back as a clean "not found". GET /users is read-only.
-SYNC_API="http://ojs:80/index.php/$OJS_JOURNAL_PATH/api/v1/wpojs"
+SYNC_API="http://localhost:80/index.php/$OJS_JOURNAL_PATH/api/v1/wpojs"
 PROBE_EMAIL="monitor-absent@test.invalid"
 
 # Prints the body, then the HTTP status on its own last line.
