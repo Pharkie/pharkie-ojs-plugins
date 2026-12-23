@@ -47,7 +47,7 @@ OJS and WordPress both run PHP — they benefit from CPU and RAM more than disk.
 | Docker log rotation | `daemon.json` (10m x 3 files) | Requires Docker restart (brief container restart). |
 | Deploy user | `deploy` user with docker group + limited sudoers | Routine deployment uses `deploy@`. The deploy user can list root's crontab with `sudo crontab -l`. Root installs or migrates backup cron using `scripts/ojs/install-backup-cron.sh`. Root key auth is retained for privileged administration. |
 | Container security | `cap_drop: ALL` + per-service `cap_add` | `no-new-privileges` on all. Web (wp, ojs): CHOWN, DAC_OVERRIDE, FOWNER, NET_BIND_SERVICE, SETGID, SETUID. DB: same minus NET_BIND_SERVICE. Caddy: NET_BIND_SERVICE only. |
-| Backup scope | OJS DB + WP DB + OJS files volume | All encrypted (AES-256-CBC). DB dumps: 7 daily + 4 weekly. Files tarball: 1 daily + 1 weekly locally; the weekly one is also in R2 (84 days). |
+| Backup scope | OJS DB + WP DB + OJS files (the files volume and `/var/www/html/public`) | All encrypted (AES-256-CBC). DB dumps: 7 daily + 4 weekly. Files tarball: 1 daily + 1 weekly locally; the weekly one is also in R2 (84 days). |
 
 To verify after provisioning:
 ```bash

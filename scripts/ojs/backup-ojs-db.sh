@@ -226,6 +226,8 @@ if [ -n "$WP_DB_PASSWORD" ]; then
 fi
 
 # --- OJS files backup (PDFs and HTML galleys, plus public/ uploads) ---
+# How many files the last saved archive held under public/; see files_tar_ok.
+PUBLIC_COUNT_FILE="$BACKUP_DIR/.files-public-count"
 OJS_FILES_DUMP="$DAILY_DIR/ojs-files-$TIMESTAMP.tar.gz.enc"
 OJS_FILES_TMP="${OJS_FILES_DUMP}.tmp"
 if ! check_container_running ojs; then
@@ -274,12 +276,14 @@ else
     if ! files_size_ok "$FILES_SIZE" "$DAILY_DIR" "ojs-files-2*.tar.gz.enc" 100 "files backup"; then
       log "ERROR: files backup failed the size check. Removing."
       rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
-    elif ! files_tar_ok "$OJS_FILES_TMP" "files backup" public/; then
+    elif ! files_tar_ok "$OJS_FILES_TMP" "files backup" public/ "$PUBLIC_COUNT_FILE"; then
       log "ERROR: files backup failed the archive check. Removing."
       rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
     else
       mv "$OJS_FILES_TMP" "$OJS_FILES_DUMP"
       log "Verified and saved: $OJS_FILES_DUMP"
+      echo "$FILES_PREFIX_COUNT" > "$PUBLIC_COUNT_FILE.tmp" && mv -f "$PUBLIC_COUNT_FILE.tmp" "$PUBLIC_COUNT_FILE" \
+        || log "WARNING: could not save the public/ file count; the next night compares with an older one"
     fi
   fi
 fi

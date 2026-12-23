@@ -45,6 +45,7 @@ case "$args" in
         done
         tar "${a[@]}" ;;
       nopublic) tar czf - -C "$FAKE_TREE" . ;;
+      nofiles)  mkdir -p "$FAKE_TREE.empty/sub"; tar czf - -C "$FAKE_TREE.empty" . -C "$FAKE_HTML" public ;;
       emptyroot) mkdir -p "$FAKE_TREE.empty/sub"; tar czf - -C "$FAKE_TREE.empty" . ;;
       truncated) tar czf - -C "$FAKE_TREE" . | head -c 200000 ;;
       shrunk)   mkdir -p "$FAKE_TREE.small"; echo tiny > "$FAKE_TREE.small/a.txt"; tar czf - -C "$FAKE_TREE.small" . -C "$FAKE_HTML" public ;;
@@ -80,6 +81,7 @@ for i in 1 2 3 4 5 6; do head -c 50000 /dev/urandom > "$TREE/journals/1/articles
 # Invented uploads in public/, and code beside it that must stay out.
 mkdir -p "$HTML/public/journals/1" "$HTML/public/site" "$HTML/classes"
 echo cover > "$HTML/public/journals/1/cover.png"; echo css > "$HTML/public/site/style.css"
+for i in 1 2 3 4 5 6; do echo "$i" > "$HTML/public/journals/1/upload$i.png"; done
 echo code > "$HTML/classes/Core.php"
 
 run() { local rc=0; FAKE_MODE="$1" "$P/scripts/ojs/backup-ojs-db.sh" >"$T/out" 2>&1 || rc=$?; echo "$rc" > "$T/rc"; }
@@ -139,6 +141,14 @@ bad nopublic "OJS_BACKUP_SHRINK_PERCENT=0" "not one file under public/"
 mv "$HTML/public" "$HTML/public.away"
 bad good "" "/var/www/html/public is missing"
 mv "$HTML/public.away" "$HTML/public"
+# An empty files tree must not pass on the strength of public/ alone.
+bad nofiles "OJS_BACKUP_SHRINK_PERCENT=0" "not one file under ./"
+# A rebuilt web folder: a couple of files are back, the uploads are gone. The
+# whole archive is barely smaller; only the public/ count shows it.
+cp -R "$HTML/public" "$HTML/public.full"; rm "$HTML"/public/journals/1/upload*.png
+[ "$(cat "$B/.files-public-count")" = 8 ] || fail "public/ count not saved: $(cat "$B/.files-public-count" 2>&1)"
+bad good "" "files under public/ against 8 last time"
+[ "$(cat "$B/.files-public-count")" = 8 ] || fail "a rejected archive changed the saved count"
 
 # 5b. Fail closed: a typo in the override, or an empty size, rejects.
 /bin/sleep 1
@@ -157,6 +167,19 @@ echo "ok: empty or non-numeric size and a non-numeric override fail closed"
 OJS_BACKUP_SHRINK_PERCENT=0 run shrunk
 [ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "override: script exited non-zero"; }
 echo "ok: OJS_BACKUP_SHRINK_PERCENT=0 accepts a deliberate shrink"
+
+# 5c. The override accepts the smaller public/ and the count follows it.
+/bin/sleep 1
+OJS_BACKUP_SHRINK_PERCENT=0 run good
+[ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "public override: script exited non-zero"; }
+[ "$(cat "$B/.files-public-count")" = 2 ] || fail "override did not save the new count"
+# 5d. No saved count (first run, or the last archive had no public/): passes.
+rm "$B/.files-public-count"; rm -rf "$HTML/public"; mv "$HTML/public.full" "$HTML/public"
+/bin/sleep 1
+run good
+[ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "no saved count: script exited non-zero"; }
+[ "$(cat "$B/.files-public-count")" = 8 ] || fail "count not saved after a first run"
+echo "ok: public/ count is saved, and a missing count passes"
 
 # 6. No secret in the log.
 grep -q "$(cat "$B/.backup-key")" "$T/out" && fail "key appeared in the log"
