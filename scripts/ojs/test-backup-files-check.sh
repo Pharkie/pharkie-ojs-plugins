@@ -8,7 +8,7 @@
 set -eo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-B="$T/backups"; P="$T/project"; S="$T/bin"; TREE="$T/tree"
+B="$T/backups"; P="$T/project"; S="$T/bin"; TREE="$T/tree"; HTML="$T/html"
 mkdir -p "$B/daily" "$B/weekly" "$P/scripts/ojs" "$S" "$TREE"
 fail() { echo "FAIL: $*"; exit 1; }
 
@@ -20,19 +20,35 @@ sed -i.bak -e "s|^BACKUP_DIR=.*|BACKUP_DIR=\"$B\"|" -e "s|^PROJECT_DIR=.*|PROJEC
 echo "OJS_DB_PASSWORD=x" > "$P/.env"
 openssl rand -base64 32 > "$B/.backup-key"
 
-# Fake docker. FAKE_MODE picks what the files tar gives back.
+# Fake docker. FAKE_MODE picks what the files tar gives back; "good" runs the
+# script's own tar command, with the container's two directories swapped for
+# throwaway ones.
 cat > "$S/docker" <<'FAKE'
 #!/bin/bash
 args="$*"
 case "$args" in
   *"ps --services"*) echo ojs-db; [ -n "$FAKE_NO_OJS" ] || echo ojs ;;
   *mariadb-dump*) head -c 6000 /dev/urandom | base64 ;;
+  *"exec -T ojs test -d /var/www/html/public"*) test -d "$FAKE_HTML/public" ;;
   *"exec -T ojs tar"*)
     case "$FAKE_MODE" in
-      good)     tar czf - -C "$FAKE_TREE" . ;;
+      good)
+        while [ "$1" != tar ]; do shift; done; shift
+        a=()
+        for x in "$@"; do
+          case "$x" in
+            --warning=*) ;;  # GNU only
+            /var/www/files) a+=("$FAKE_TREE") ;;
+            /var/www/html) a+=("$FAKE_HTML") ;;
+            *) a+=("$x") ;;
+          esac
+        done
+        tar "${a[@]}" ;;
+      nopublic) tar czf - -C "$FAKE_TREE" . ;;
+      nofiles)  mkdir -p "$FAKE_TREE.empty/sub"; tar czf - -C "$FAKE_TREE.empty" . -C "$FAKE_HTML" public ;;
       emptyroot) mkdir -p "$FAKE_TREE.empty/sub"; tar czf - -C "$FAKE_TREE.empty" . ;;
       truncated) tar czf - -C "$FAKE_TREE" . | head -c 200000 ;;
-      shrunk)   mkdir -p "$FAKE_TREE.small"; echo tiny > "$FAKE_TREE.small/a.txt"; tar czf - -C "$FAKE_TREE.small" . ;;
+      shrunk)   mkdir -p "$FAKE_TREE.small"; echo tiny > "$FAKE_TREE.small/a.txt"; tar czf - -C "$FAKE_TREE.small" . -C "$FAKE_HTML" public ;;
     esac ;;
 esac
 FAKE
@@ -56,11 +72,17 @@ exec /usr/bin/find "${a[@]}"
 FAKE
 fi
 chmod +x "$S"/*
-export PATH="$S:$PATH" FAKE_TREE="$TREE"
+export PATH="$S:$PATH" FAKE_TREE="$TREE" FAKE_HTML="$HTML"
 
 # A files tree of incompressible content, so a truncated archive is really cut short.
 mkdir -p "$TREE/journals/1/articles"
 for i in 1 2 3 4 5 6; do head -c 50000 /dev/urandom > "$TREE/journals/1/articles/g$i.pdf"; done
+
+# Invented uploads in public/, and code beside it that must stay out.
+mkdir -p "$HTML/public/journals/1" "$HTML/public/site" "$HTML/classes"
+echo cover > "$HTML/public/journals/1/cover.png"; echo css > "$HTML/public/site/style.css"
+for i in 1 2 3 4 5 6; do echo "$i" > "$HTML/public/journals/1/upload$i.png"; done
+echo code > "$HTML/classes/Core.php"
 
 run() { local rc=0; FAKE_MODE="$1" "$P/scripts/ojs/backup-ojs-db.sh" >"$T/out" 2>&1 || rc=$?; echo "$rc" > "$T/rc"; }
 files_daily() { ls "$B"/daily/ojs-files-2*.tar.gz.enc 2>/dev/null | tr "\n" " " | sed "s/ $//"; }
@@ -75,6 +97,24 @@ ls "$B"/weekly/ojs-files-weekly-*.tar.gz.enc >/dev/null 2>&1 || fail "good archi
 WEEKLY_BEFORE=$(ls "$B"/weekly/ojs-files-weekly-* | sort | tr '\n' ' ')
 grep -q "files backup verified" "$T/out" || fail "no verification line logged"
 echo "ok: good archive passes, saved and promoted"
+
+# 1b. The archive holds both roots, and restoring them as docs/setup-guide.md
+# says puts each tree back where it came from. The restore needs GNU tar.
+openssl enc -aes-256-cbc -d -pbkdf2 -pass file:"$B/.backup-key" -in "$GOOD" | tar tzf - > "$T/members"
+grep -qx "public/journals/1/cover.png" "$T/members" || fail "public/ upload missing from the archive"
+grep -q "Core.php" "$T/members" && fail "code outside public/ got into the archive"
+grep -qx "./journals/1/articles/g1.pdf" "$T/members" || fail "files tree missing from the archive"
+if grep -q "GNU tar" <<< "$(tar --version 2>/dev/null)"; then
+  mkdir -p "$T/rf" "$T/rh"
+  dec() { openssl enc -aes-256-cbc -d -pbkdf2 -pass file:"$B/.backup-key" -in "$GOOD"; }
+  dec | tar -xzf - -C "$T/rf" --anchored --exclude=public
+  dec | tar -xzf - -C "$T/rh" public
+  diff -r "$TREE" "$T/rf" || fail "restored files differ"
+  diff -r "$HTML/public" "$T/rh/public" || fail "restored public/ differs"
+  echo "ok: both trees restore to their own places"
+else
+  echo "skip: restore rehearsal needs GNU tar"
+fi
 
 bad() {
   local mode="$1" env="$2" want="$3"
@@ -97,6 +137,18 @@ bad emptyroot "OJS_BACKUP_SHRINK_PERCENT=0" "not one of them a file"
 bad truncated "OJS_BACKUP_SHRINK_PERCENT=0" "could not be decrypted and read back"
 bad shrunk "" "under 50% of it"
 bad good "FAKE_NO_OJS=1" "OJS container not running"
+bad nopublic "OJS_BACKUP_SHRINK_PERCENT=0" "not one file under public/"
+mv "$HTML/public" "$HTML/public.away"
+bad good "" "/var/www/html/public is missing"
+mv "$HTML/public.away" "$HTML/public"
+# An empty files tree must not pass on the strength of public/ alone.
+bad nofiles "OJS_BACKUP_SHRINK_PERCENT=0" "not one file under ./"
+# A rebuilt web folder: a couple of files are back, the uploads are gone. The
+# whole archive is barely smaller; only the public/ count shows it.
+cp -R "$HTML/public" "$HTML/public.full"; rm "$HTML"/public/journals/1/upload*.png
+[ "$(cat "$B/.files-public-count")" = 8 ] || fail "public/ count not saved: $(cat "$B/.files-public-count" 2>&1)"
+bad good "" "files under public/ against 8 last time"
+[ "$(cat "$B/.files-public-count")" = 8 ] || fail "a rejected archive changed the saved count"
 
 # 5b. Fail closed: a typo in the override, or an empty size, rejects.
 /bin/sleep 1
@@ -115,6 +167,19 @@ echo "ok: empty or non-numeric size and a non-numeric override fail closed"
 OJS_BACKUP_SHRINK_PERCENT=0 run shrunk
 [ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "override: script exited non-zero"; }
 echo "ok: OJS_BACKUP_SHRINK_PERCENT=0 accepts a deliberate shrink"
+
+# 5c. The override accepts the smaller public/ and the count follows it.
+/bin/sleep 1
+OJS_BACKUP_SHRINK_PERCENT=0 run good
+[ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "public override: script exited non-zero"; }
+[ "$(cat "$B/.files-public-count")" = 2 ] || fail "override did not save the new count"
+# 5d. No saved count (first run, or the last archive had no public/): passes.
+rm "$B/.files-public-count"; rm -rf "$HTML/public"; mv "$HTML/public.full" "$HTML/public"
+/bin/sleep 1
+run good
+[ "$(cat "$T/rc")" = 0 ] || { cat "$T/out"; fail "no saved count: script exited non-zero"; }
+[ "$(cat "$B/.files-public-count")" = 8 ] || fail "count not saved after a first run"
+echo "ok: public/ count is saved, and a missing count passes"
 
 # 6. No secret in the log.
 grep -q "$(cat "$B/.backup-key")" "$T/out" && fail "key appeared in the log"

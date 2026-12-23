@@ -9,10 +9,16 @@
 #   Refuses an archive below the floor, or one under SHRINK_PERCENT of the newest
 #   existing archive matching <glob> in <dir> (the candidate is still named .tmp,
 #   so it cannot match itself). The floor is all the first archive is judged by.
-# files_tar_ok <encrypted-file> <label>
+# files_tar_ok <encrypted-file> <label> [second-tree-prefix [count-file]]
 #   Decrypts to a pipe and lists the whole archive (checks the gzip stream and the
 #   tar structure in one pass), then insists on at least one regular file: an
 #   archive of nothing but directories clears any size floor and restores nothing.
+#   With a prefix (public/), there are two trees, ./ and the prefix, and each
+#   must hold at least one regular file. With a count file (the number of files
+#   the last saved archive held under the prefix), refuses a count under
+#   SHRINK_PERCENT of it: a loss there is too small to show in the total size.
+#   No count file passes. Sets FILES_PREFIX_COUNT for the caller to save once
+#   the archive is kept.
 # Both return 1 on rejection; the caller defers the failure to the end of the night.
 
 SHRINK_PERCENT="${OJS_BACKUP_SHRINK_PERCENT:-50}"
@@ -57,7 +63,7 @@ files_size_ok() {
 }
 
 files_tar_ok() {
-  local file="$1" label="$2" out counts rcs rc_openssl rc_tar total regular errexit
+  local file="$1" label="$2" prefix="${3:-}" countfile="${4:-}" prev min main out counts rcs rc_openssl rc_tar total regular under errexit
   # Restore the caller's errexit rather than assuming it was on.
   case "$-" in *e*) errexit=1 ;; *) errexit=0 ;; esac
   set +e
@@ -66,14 +72,14 @@ files_tar_ok() {
   # messages, never file contents or the key.
   out=$(openssl enc -aes-256-cbc -d -pbkdf2 -pass file:"$KEY_FILE" -in "$file" \
     | tar tzvf - \
-    | awk '{t++} /^-/{r++} END{print t+0, r+0}'
+    | awk -v p="$prefix" '{t++} /^-/{r++; if (p != "" && index($0, " " p)) u++; else if (index($0, " ./")) m++} END{print t+0, r+0, u+0, m+0}'
     echo "rc ${PIPESTATUS[0]} ${PIPESTATUS[1]}")
   if [ "$errexit" = "1" ]; then set -e; fi
   counts=$(echo "$out" | sed -n 1p)
   rcs=$(echo "$out" | sed -n 2p)
   rc_openssl=$(echo "$rcs" | cut -d' ' -f2); rc_tar=$(echo "$rcs" | cut -d' ' -f3)
-  total=${counts% *}; regular=${counts#* }
-  case "$rc_openssl$rc_tar$total$regular" in
+  read -r total regular under main <<< "$counts"
+  case "$rc_openssl$rc_tar$total$regular$under$main" in
     ''|*[!0-9]*) log "  $label REJECTED: read-back gave no usable result"; return 1 ;;
   esac
   if [ "$rc_openssl" -ne 0 ] || [ "$rc_tar" -ne 0 ]; then
@@ -84,6 +90,31 @@ files_tar_ok() {
     log "  $label REJECTED: $total entries and not one of them a file"
     return 1
   fi
+  if [ -n "$prefix" ]; then
+    if [ "$main" -lt 1 ]; then
+      log "  $label REJECTED: not one file under ./"
+      return 1
+    fi
+    if [ "$under" -lt 1 ]; then
+      log "  $label REJECTED: not one file under $prefix"
+      return 1
+    fi
+  fi
+  if [ -n "$countfile" ] && [ -f "$countfile" ] && [ "$SHRINK_PERCENT" -gt 0 ]; then
+    prev=$(cat "$countfile")
+    case "$prev" in
+      ''|*[!0-9]*) log "  $label REJECTED: $countfile does not hold a number; re-run once with OJS_BACKUP_SHRINK_PERCENT=0"; return 1 ;;
+    esac
+    min=$(( 10#$prev * SHRINK_PERCENT / 100 ))
+    if [ "$under" -lt "$min" ]; then
+      log "  $label REJECTED: $under files under $prefix against $prev last time, under ${SHRINK_PERCENT}% of it ($min)"
+      log "  If that loss is real and expected, re-run once with OJS_BACKUP_SHRINK_PERCENT=0,"
+      log "  then find out what removed the files. Do not leave the override in the crontab."
+      return 1
+    fi
+  fi
+  # shellcheck disable=SC2034  # read by the caller
+  FILES_PREFIX_COUNT=$under
   log "  $label verified: $regular files in $total entries, read end to end"
   return 0
 }

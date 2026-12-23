@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+The journal's files backup now holds `/var/www/html/public` (uploaded images, covers, site styles) as well as `/var/www/files`, in the same tarball under `public/`. Restoring it takes two commands: `docs/setup-guide.md`, "Restoring the files".
+
 ### Removed
 
 - **Adminer.** The database GUI is gone from `docker-compose.yml`, the local and staging overrides, the devcontainer's port forwards, the e2e tests, `smoke-test.sh` and the hourly `monitor-safe.sh`; nobody used it, and it was one more service listening on the box. Use the MariaDB client in the database container instead: `docker compose exec ojs-db mariadb -u ojs -p ojs` (`docs/support-runbook.md`, "Database access").

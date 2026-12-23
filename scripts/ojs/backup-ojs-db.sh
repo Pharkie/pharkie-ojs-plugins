@@ -1,6 +1,8 @@
 #!/bin/bash
 # Automated database backup (OJS + WordPress) + OJS files, with encryption and
-# rotation. Runs ON the VPS (called by cron or manually).
+# rotation. The files tarball holds /var/www/files (galleys, private uploads; as
+# ./...) and /var/www/html/public (uploaded images, covers, site styles; as
+# public/...). Runs ON the VPS (called by cron or manually).
 #
 # 🛑 UMAMI IS NOT BACKED UP HERE, AND THAT IS NOT A GAP. Umami and its database
 # run in Harbour's harbour-infra stack, not this project's compose, and
@@ -25,6 +27,7 @@
 #
 # To restore:
 #   openssl enc -aes-256-cbc -d -pbkdf2 -in backup.sql.gz.enc -pass file:/path/to/.backup-key | gunzip | mariadb -u root -p"$PASS" ojs
+# The files tarball has two roots: see docs/setup-guide.md, Restoring the files.
 set -eo pipefail
 
 BACKUP_DIR="/opt/backups/ojs"
@@ -222,11 +225,22 @@ if [ -n "$WP_DB_PASSWORD" ]; then
   fi
 fi
 
-# --- OJS files volume backup (PDFs, HTML galleys) ---
+# --- OJS files backup (PDFs and HTML galleys, plus public/ uploads) ---
+# How many files the last saved archive held under public/; see files_tar_ok.
+PUBLIC_COUNT_FILE="$BACKUP_DIR/.files-public-count"
 OJS_FILES_DUMP="$DAILY_DIR/ojs-files-$TIMESTAMP.tar.gz.enc"
 OJS_FILES_TMP="${OJS_FILES_DUMP}.tmp"
-if check_container_running ojs; then
-  log "Starting OJS files volume backup..."
+if ! check_container_running ojs; then
+  log "ERROR: OJS container not running, no files backup tonight"
+  FILES_FAILED=1
+# public/ lives in the code volume, not the files volume. An archive without it
+# would pass for complete, so its absence fails the night like any bad archive.
+elif ! docker compose -f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.staging.yml" \
+    exec -T ojs test -d /var/www/html/public; then
+  log "ERROR: /var/www/html/public is missing from the ojs container (or could not be checked), no files backup tonight"
+  FILES_FAILED=1
+else
+  log "Starting OJS files backup..."
   FILES_START=$(date +%s)
   # Exclude ephemeral dirs that race against the backup:
   #   scheduledTaskLogs/ — written by OJS scheduler every minute (tar exits 1 on "file changed as we read it")
@@ -239,6 +253,7 @@ if check_container_running ojs; then
     exec -T ojs tar czf - --warning=no-file-changed \
       --exclude='./scheduledTaskLogs' --exclude='./temp' \
       -C /var/www/files . \
+      -C /var/www/html public \
     | openssl enc -aes-256-cbc -pbkdf2 -pass file:"$KEY_FILE" -out "$OJS_FILES_TMP"
   # Copy PIPESTATUS in ONE assignment. Every command resets it, an assignment
   # included, so a second read of ${PIPESTATUS[1]} is always empty: the test
@@ -261,17 +276,16 @@ if check_container_running ojs; then
     if ! files_size_ok "$FILES_SIZE" "$DAILY_DIR" "ojs-files-2*.tar.gz.enc" 100 "files backup"; then
       log "ERROR: files backup failed the size check. Removing."
       rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
-    elif ! files_tar_ok "$OJS_FILES_TMP" "files backup"; then
+    elif ! files_tar_ok "$OJS_FILES_TMP" "files backup" public/ "$PUBLIC_COUNT_FILE"; then
       log "ERROR: files backup failed the archive check. Removing."
       rm -f "$OJS_FILES_TMP"; FILES_FAILED=1
     else
       mv "$OJS_FILES_TMP" "$OJS_FILES_DUMP"
       log "Verified and saved: $OJS_FILES_DUMP"
+      echo "$FILES_PREFIX_COUNT" > "$PUBLIC_COUNT_FILE.tmp" && mv -f "$PUBLIC_COUNT_FILE.tmp" "$PUBLIC_COUNT_FILE" \
+        || log "WARNING: could not save the public/ file count; the next night compares with an older one"
     fi
   fi
-else
-  log "ERROR: OJS container not running, no files backup tonight"
-  FILES_FAILED=1
 fi
 
 # --- Promote Sunday dumps to weekly ---
