@@ -9,10 +9,11 @@
 #   Refuses an archive below the floor, or one under SHRINK_PERCENT of the newest
 #   existing archive matching <glob> in <dir> (the candidate is still named .tmp,
 #   so it cannot match itself). The floor is all the first archive is judged by.
-# files_tar_ok <encrypted-file> <label>
+# files_tar_ok <encrypted-file> <label> [required-prefix]
 #   Decrypts to a pipe and lists the whole archive (checks the gzip stream and the
 #   tar structure in one pass), then insists on at least one regular file: an
 #   archive of nothing but directories clears any size floor and restores nothing.
+#   With a prefix, at least one regular file must also sit under it.
 # Both return 1 on rejection; the caller defers the failure to the end of the night.
 
 SHRINK_PERCENT="${OJS_BACKUP_SHRINK_PERCENT:-50}"
@@ -57,7 +58,7 @@ files_size_ok() {
 }
 
 files_tar_ok() {
-  local file="$1" label="$2" out counts rcs rc_openssl rc_tar total regular errexit
+  local file="$1" label="$2" prefix="${3:-}" out counts rcs rc_openssl rc_tar total regular under errexit
   # Restore the caller's errexit rather than assuming it was on.
   case "$-" in *e*) errexit=1 ;; *) errexit=0 ;; esac
   set +e
@@ -66,14 +67,14 @@ files_tar_ok() {
   # messages, never file contents or the key.
   out=$(openssl enc -aes-256-cbc -d -pbkdf2 -pass file:"$KEY_FILE" -in "$file" \
     | tar tzvf - \
-    | awk '{t++} /^-/{r++} END{print t+0, r+0}'
+    | awk -v p="$prefix" '{t++} /^-/{r++; if (p != "" && index($0, " " p)) u++} END{print t+0, r+0, u+0}'
     echo "rc ${PIPESTATUS[0]} ${PIPESTATUS[1]}")
   if [ "$errexit" = "1" ]; then set -e; fi
   counts=$(echo "$out" | sed -n 1p)
   rcs=$(echo "$out" | sed -n 2p)
   rc_openssl=$(echo "$rcs" | cut -d' ' -f2); rc_tar=$(echo "$rcs" | cut -d' ' -f3)
-  total=${counts% *}; regular=${counts#* }
-  case "$rc_openssl$rc_tar$total$regular" in
+  read -r total regular under <<< "$counts"
+  case "$rc_openssl$rc_tar$total$regular$under" in
     ''|*[!0-9]*) log "  $label REJECTED: read-back gave no usable result"; return 1 ;;
   esac
   if [ "$rc_openssl" -ne 0 ] || [ "$rc_tar" -ne 0 ]; then
@@ -82,6 +83,10 @@ files_tar_ok() {
   fi
   if [ "$regular" -lt 1 ]; then
     log "  $label REJECTED: $total entries and not one of them a file"
+    return 1
+  fi
+  if [ -n "$prefix" ] && [ "$under" -lt 1 ]; then
+    log "  $label REJECTED: not one file under $prefix"
     return 1
   fi
   log "  $label verified: $regular files in $total entries, read end to end"
