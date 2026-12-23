@@ -5,6 +5,11 @@
 # Cloudflare edge address. The tls, header_up and log settings below are there
 # because of that.
 {$CADDY_OJS_DOMAIN} {
+	# SYNC API LOCK: only the WordPress server may call the member-sync API. The
+	# server's main Caddyfile must define this snippet; on its own, define it there
+	# (empty: `(journal_sync_api_lock) {` newline `}`) or Caddy refuses the config.
+	import journal_sync_api_lock
+
 	# CERTIFICATE: HTTP-01 ONLY. Let's Encrypt's TLS-ALPN-01 check opens port 443
 	# at the address DNS gives, which is Cloudflare's edge; Cloudflare ends TLS
 	# itself and never offers acme-tls/1, so that challenge cannot pass. HTTP-01
