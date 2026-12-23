@@ -35,7 +35,7 @@ Layers are ordered **heavy → volatile** so small additions don't bust the expe
 - **`scripts/infra/deploy.sh`** — deploys code to a VPS via SSH: git pull, build images, start containers, run setup. Run every time you ship code. Flags: `--host`, `--provision`, `--skip-setup`, `--skip-build`, `--ref`, `--clean`, `--env-file`.
 - **`scripts/monitoring/smoke-test.sh`** — lightweight staging/prod health checks via SSH (curl + WP-CLI). Includes backup health checks.
 - **`scripts/monitoring/load-test.sh`** — performance tests using `hey` with server resource monitoring.
-- **`scripts/ojs/backup-ojs-db.sh`** — runs ON the VPS (via cron at 03:00 UTC). Dumps OJS DB + WP DB + OJS files volume → gzip → AES-256-CBC encrypt → rotate (DB: 7 daily + 4 weekly; files tarball: 1 daily + 1 weekly, the weekly one also in R2). Then calls the off-site step below. Umami's database is not in it: Umami runs in Harbour's `harbour-infra` stack, and Harbour's nightly backup dumps it. The files archive is read back before it takes its final name (`files-archive-check.sh`: decrypt and list end to end, at least one regular file, not under 50% of the previous archive; `OJS_BACKUP_SHRINK_PERCENT=0` for a deliberate shrink). A rejected or skipped files backup, or a stopped OJS container, ends the night with exit 1 after everything else has run; the previous good copy stays. Rehearsal: `scripts/ojs/test-backup-files-check.sh`.
+- **`scripts/ojs/backup-ojs-db.sh`** — runs ON the VPS (via cron at 03:00 UTC). Dumps OJS DB + WP DB + OJS files (the files volume and `/var/www/html/public`) → gzip → AES-256-CBC encrypt → rotate (DB: 7 daily + 4 weekly; files tarball: 1 daily + 1 weekly, the weekly one also in R2). Then calls the off-site step below. Umami's database is not in it: Umami runs in Harbour's `harbour-infra` stack, and Harbour's nightly backup dumps it. The files archive is read back before it takes its final name (`files-archive-check.sh`: decrypt and list end to end, at least one regular file, at least one of them under `public/`, not under 50% of the previous archive; `OJS_BACKUP_SHRINK_PERCENT=0` for a deliberate shrink). A rejected or skipped files backup, a missing `/var/www/html/public`, or a stopped OJS container, ends the night with exit 1 after everything else has run; the previous good copy stays. Rehearsal: `scripts/ojs/test-backup-files-check.sh`.
 - **`scripts/ojs/upload-backup-r2.sh`** — copies the encrypted `*.sql.gz.enc` dumps, plus the weekly files tarball, to Cloudflare R2 and expires old ones. See **Off-site backups** below.
 - **`scripts/ojs/install-backup-cron.sh`** — runs ON the VPS. Run as root to install or migrate the cron entry before deploying as `deploy`. `deploy.sh` calls it to check the existing entry using the read-only `sudo crontab -l` permission. If the entry is missing or needs migration when deploying as `deploy`, the check warns and root must complete the installation or migration. The installer writes the 03:00 line into root's crontab: `backup-ojs-db.sh >> /opt/backups/ojs/backup.log 2>&1 && curl -sf <hb> > /dev/null || curl -sf <hb>/fail > /dev/null`, where `<hb>` is the Better Stack heartbeat URL in `BETTERSTACK_HB_OJS_BACKUP` in `/opt/pharkie-ojs-plugins/.env`. The backup's exit status is the whole alarm, so if the variable is unset it installs the line without the ping and prints a WARNING. A crontab that already has the line is left alone, with a WARNING if that line pings nothing.
 - **`scripts/infra/pull-ojs-backup.sh`** — runs FROM devcontainer. Pull, list, decrypt backups. Also manages VPS cron (`--install-cron`, `--remove-cron`), which requires a root SSH login.
@@ -159,6 +159,31 @@ OJS's own files on the journal host. Adam's ruling: "copy to R2, keep 1 local".
   cannot leave a short file under its real name. The keep-count decision lives in
   `scripts/ojs/weekly-files-keep.sh`.
 - Rehearse the logic without a box: `scripts/ojs/test-upload-backup-r2.sh`.
+
+### Restoring the files
+
+One tarball (`ojs-files-weekly-<stamp>.tar.gz.enc`, or the daily
+`ojs-files-<stamp>.tar.gz.enc` on the box) holds two trees:
+
+| In the tarball | Belongs in |
+| --- | --- |
+| `./…` (galleys, private uploads) | `/var/www/files` |
+| `public/…` (uploaded images, covers, site styles, profile pictures) | `/var/www/html/public` |
+
+Extract each to its own place, from `/opt/pharkie-ojs-plugins` with the `ojs`
+container running (`$F` is the tarball, `$KEY` the backup key file):
+
+```bash
+dc="docker compose -f docker-compose.yml -f docker-compose.staging.yml"
+dec() { openssl enc -aes-256-cbc -d -pbkdf2 -pass "file:$KEY" -in "$F"; }
+dec | $dc exec -T ojs tar -xzf - -C /var/www/files --anchored --exclude=public
+dec | $dc exec -T ojs tar -xzf - -C /var/www/html public
+```
+
+The first command leaves `public/` out of the files volume. Files with the same
+name are overwritten; others are left alone. Then check that an issue cover and
+the journal's logo load. A tarball made before `public/` was added has no
+`public/` member, and the second command says `Not found in archive`.
 
 ## Secrets management
 
