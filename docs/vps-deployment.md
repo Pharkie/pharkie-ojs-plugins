@@ -206,7 +206,7 @@ When you have domains pointing at the server:
 1. Add DNS A records pointing to the server IP
 2. Set `CADDY_WP_DOMAIN` and `CADDY_OJS_DOMAIN` in the **shared Caddy's** environment, which is where the snippets' placeholders are filled from. On the SEA box that is Harbour's `harbour-infra` stack, `/opt/harbour/infra/.env.infra`, which sets only `CADDY_OJS_DOMAIN`: the box runs no WordPress.
 3. Open ports 80 and 443 in the server firewall
-4. Put this repo's vhost snippets in the shared Caddy's drop-in directory: `docker/caddy/conf.d/ojs.caddy`, and `wp.caddy` only on a server running the rig ([shared-caddy.md](shared-caddy.md)). Caddy is not part of this stack: there is no Caddy overlay (`docker-compose.caddy.yml` was removed on 2026-08-16, when Caddy moved out to a stack of its own). This stack starts with the same two files as always, the journal alone unless `COMPOSE_PROFILES=wp-rig` is set:
+4. Define `journal_sync_api_lock` and `cloudflare_origin_only` in the shared Caddy's Caddyfile first; `ojs.caddy` imports both ([shared-caddy.md](shared-caddy.md)). Then put this repo's vhost snippets in the shared Caddy's drop-in directory: `docker/caddy/conf.d/ojs.caddy`, and `wp.caddy` only on a server running the rig ([shared-caddy.md](shared-caddy.md)). Caddy is not part of this stack: there is no Caddy overlay (`docker-compose.caddy.yml` was removed on 2026-08-16, when Caddy moved out to a stack of its own). This stack starts with the same two files as always, the journal alone unless `COMPOSE_PROFILES=wp-rig` is set:
    ```bash
    ssh your-server "cd /opt/pharkie-ojs-plugins && \
      docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d"
