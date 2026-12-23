@@ -24,6 +24,9 @@ cat >"$work/Caddyfile" <<'CADDY'
 (cloudflare_origin_only) {
 }
 
+(journal_sync_api_lock) {
+}
+
 http://:8088 {
 	bind 127.0.0.1
 	handle /session {

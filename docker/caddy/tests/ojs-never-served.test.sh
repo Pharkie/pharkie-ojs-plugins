@@ -9,7 +9,7 @@
 # article (docker compose up -d --build ojs ojs-db; scripts/ojs/setup-ojs.sh
 # --with-sample-data). Starts a throwaway Caddy on the OJS container's network,
 # with the real ojs.caddy (its certificate and log settings swapped for local
-# ones, and a stub for the shared Caddyfile's origin-lock snippet), and
+# ones, and stubs for the shared Caddyfile's two snippets), and
 # removes it afterwards. Env: OJS_CONTAINER (default: the compose `ojs`
 # service), JOURNAL (default ea).
 set -uo pipefail
@@ -29,7 +29,7 @@ ip, out = sys.argv[1:3]
 s = open("docker/caddy/conf.d/ojs.caddy").read()
 s = re.sub(r"\n\ttls \{.*?\n\t\}\n", "\n", s, count=1, flags=re.S)   # certificate: none locally
 s = s.replace("{$CADDY_OJS_DOMAIN}", "http://:8088").replace("ojs:80", ip + ":80")
-open(out, "w").write("{\n\tauto_https off\n\torder respond first\n}\n(cloudflare_origin_only) {\n}\n" + s)
+open(out, "w").write("{\n\tauto_https off\n\torder respond first\n}\n(cloudflare_origin_only) {\n}\n(journal_sync_api_lock) {\n}\n" + s)
 PY
 docker run -d --name "$NAME" --network "$NET" -p 127.0.0.1:18088:8088 \
   -v "$WORK/Caddyfile":/etc/caddy/Caddyfile:ro -v "$WORK/log":/var/log/caddy \
