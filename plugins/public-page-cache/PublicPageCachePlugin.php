@@ -74,7 +74,7 @@ class PublicPageCachePlugin extends GenericPlugin
             return Hook::CONTINUE;
         }
 
-        $this->request = $request;
+        $this->visit = $request;
         $this->kind = $kind;
         if ($kind === PublicPageRules::GALLEY) {
             // Nothing is buffered until OJS redirects: the other outcome is
@@ -109,14 +109,14 @@ class PublicPageCachePlugin extends GenericPlugin
 
     public function onDisplay(string $hookName, array $args): bool
     {
-        $this->templateMgr = $args[0];
+        $this->page = $args[0];
         return Hook::CONTINUE;
     }
 
     public function onRedirect(string $hookName, array $args): bool
     {
         $base = (string) Config::getVar('general', 'base_url');
-        if (PublicPageRules::isSignInRedirect((string) $args[0], $this->uri, $base, (string) $this->request->getContext()->getPath())) {
+        if (PublicPageRules::isSignInRedirect((string) $args[0], $this->uri, $base, (string) $this->visit->getContext()->getPath())) {
             ob_start($this->finish(...));
         }
         return Hook::CONTINUE;
@@ -127,10 +127,10 @@ class PublicPageCachePlugin extends GenericPlugin
     {
         try {
             $whole = ($phase & PHP_OUTPUT_HANDLER_START) && ($phase & PHP_OUTPUT_HANDLER_FINAL);
-            if (!$whole || headers_sent() || $this->request->getUser() || !$this->isOpenToAll()) { // guard: signed-in-late
+            if (!$whole || headers_sent() || $this->visit->getUser() || !$this->isOpenToAll()) { // guard: signed-in-late
                 return $body;
             }
-            $session = $this->request->getSession();
+            $session = $this->visit->getSession();
             $shared = PublicPageRules::shareable(
                 $this->kind,
                 (int) http_response_code(),
@@ -164,17 +164,17 @@ class PublicPageCachePlugin extends GenericPlugin
         if ($this->kind !== PublicPageRules::PAGE) {
             return true;
         }
-        if (!$this->templateMgr) {
+        if (!$this->page) {
             return false;
         }
-        $issue = $this->templateMgr->getTemplateVars('issue');
-        if (!$this->templateMgr->getTemplateVars('hasAccess') || !$issue) {
+        $issue = $this->page->getTemplateVars('issue');
+        if (!$this->page->getTemplateVars('hasAccess') || !$issue) {
             return true;
         }
-        if (!(new IssueAction())->subscriptionRequired($issue, $this->request->getContext())) {
+        if (!(new IssueAction())->subscriptionRequired($issue, $this->visit->getContext())) {
             return true;
         }
-        $publication = $this->templateMgr->getTemplateVars('publication');
+        $publication = $this->page->getTemplateVars('publication');
         return str_contains($this->uri, '/article/') && $publication
             && (int) $publication->getData('accessStatus') === Submission::ARTICLE_ACCESS_OPEN; // guard: open-to-all
     }

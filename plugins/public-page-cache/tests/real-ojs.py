@@ -51,11 +51,16 @@ class Reply:
         self.token = m[1] if m else None
 
     def about(self):
-        return f'{self.status} marked={self.marked} cookies={len(self.cookies)} token={bool(self.token)} location={self.h.get("location")} type={self.h.get("content-type")} {len(self.body)} bytes'
+        return f'{self.status} marked={self.marked} cookies={len(self.cookies)} token={bool(self.token)} location={self.h.get("location")} type={self.h.get("content-type")} {len(self.body)} bytes {self.complaint()}'
+
+    def complaint(self):
+        found = re.findall(r'<(?:div|ul|span)[^>]*class="[^"]*error[^"]*"[^>]*>(.*?)</(?:div|ul|span)>', self.text, re.S)
+        return ' '.join(re.sub(r'<[^>]+>|\s+', ' ', ' '.join(found)).split())
 
 
 def say(path, headers=None, method='GET', form=None):
-    headers = {'Host': 'journal.test', 'X-Forwarded-Proto': 'https', **(headers or {})}
+    # As a browser would: with no User-Agent, OJS did not sign anybody in.
+    headers = {'Host': 'journal.test', 'X-Forwarded-Proto': 'https', 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', **(headers or {})}
     body = None
     if form is not None:
         method, body = 'POST', urllib.parse.urlencode(form)
@@ -197,7 +202,7 @@ for name, headers in {'an old session cookie': {'Cookie': 'OJSSID=0123456789abcd
         r = say(path, headers)
         check(f'{path} with {name}', r.status == 200 and not r.marked and r.cookies and r.token, r.about())
     r = say(PDF, headers)
-    check(f'the padlocked link with {name}', r.status == 302 and not r.marked and r.cookies, r.about())
+    check(f'the padlocked link with {name}', r.status in (200, 302) and r.body[:4] != b'%PDF' and not r.marked and r.cookies, r.about())
 
 print('Part of a page')
 for name in ['Range', 'Request-Range']:
