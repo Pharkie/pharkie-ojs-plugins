@@ -195,6 +195,7 @@ services:
       - ./plugins/smarter-similar-articles:/var/www/html/plugins/generic/smarterSimilarArticles
       - ./plugins/umami-analytics:/var/www/html/plugins/generic/umamiAnalytics
       - ./plugins/archive-mode:/var/www/html/plugins/generic/archiveMode
+      - ./plugins/public-page-cache:/var/www/html/plugins/generic/publicPageCache
       - ./docker/ojs/entrypoint.sh:/etc/ojs/entrypoint.sh:ro
       - ./docker/ojs/config.inc.php.tmpl:/etc/ojs/config.inc.php.tmpl:ro
       - ./docker/ojs/php-overrides.ini:/usr/local/etc/php/conf.d/zz-overrides.ini:ro

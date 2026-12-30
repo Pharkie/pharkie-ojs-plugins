@@ -1,0 +1,18 @@
+# Public Page Cache Plugin
+# Copyright (C) 2026 Adam Knowles
+msgid ""
+msgstr ""
+"Project-Id-Version: publicPageCache 1.0\n"
+"Report-Msgid-Bugs-To: \n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "plugins.generic.publicPageCache.displayName"
+msgstr "Public Page Cache"
+
+msgid "plugins.generic.publicPageCache.description"
+msgstr "Lets Cloudflare keep copies of public pages for signed-out visitors, so a flood of traffic does not reach this server. Signed-in readers always get their own page from here."
