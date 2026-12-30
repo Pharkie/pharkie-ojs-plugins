@@ -99,6 +99,12 @@ services:
     # Harbour and the journal both want the CPUs, Harbour's containers (default
     # 1024) get twice this one's share.
     cpu_shares: 512
+    # A full queue must fail fast. By default Linux lets a burst of connections
+    # believe they are open and retries them quietly for a minute or more;
+    # with this it resets them, and Caddy answers 502 straight away. This
+    # container's network only, whose one client is Caddy.
+    sysctls:
+      - net.ipv4.tcp_abort_on_overflow=1
     # Memory: above this the kernel drops the journal's file cache, then swaps
     # its processes (the journal slows, nothing else). Only when the swap
     # allowance is used too does it kill a process inside this container,

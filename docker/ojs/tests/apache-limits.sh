@@ -74,6 +74,8 @@ echo "--- Config"
 [[ $(docker exec "$OJS" apache2ctl -M 2>/dev/null) == *mpm_prefork* ]] && ok "prefork is the MPM in use" || bad "not prefork: the worker settings do nothing"
 got=$(docker inspect -f '{{.HostConfig.CpuShares}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' "$OJS")
 [ "$got" = "512 1610612736 3221225472" ] && ok "ojs: cpu_shares, memory, memory+swap" || bad "ojs limits are '$got'"
+got=$(docker exec "$OJS" cat /proc/sys/net/ipv4/tcp_abort_on_overflow)
+[ "$got" = 1 ] && ok "a full queue resets connections" || bad "tcp_abort_on_overflow is '$got'"
 got=$(docker inspect -f '{{.HostConfig.CpuShares}}' "$DB")
 [ "$got" = 512 ] && ok "ojs-db: cpu_shares" || bad "ojs-db cpu_shares is '$got'"
 # shellcheck disable=SC2016
@@ -155,6 +157,10 @@ refused=$(echo "$out" | sed -nE 's/^502 count=([0-9]+) .*/\1/p')
 slowest=$(echo "$out" | sed -nE 's/^502 .* max=([0-9]+)\..*/\1/p')
 [ "${refused:-0}" -ge 100 ] && ok "past the queue, requests are refused (502): $refused" || bad "expected most requests refused, got ${refused:-0}"
 [ "${slowest:-99}" -le 6 ] && ok "refused within seconds" || bad "a refusal took ${slowest:-?}s"
+# Nobody is left hanging: the slowest served request waited its turn behind at
+# most two rounds of 8 s, and none timed out.
+served=$(echo "$out" | sed -nE 's/^200 .* max=([0-9]+)\..*/\1/p')
+[ "${served:-999}" -le 35 ] && ! grep -q '^0 ' <<<"$out" && ok "no request hung" || bad "a request waited ${served:-?}s or never got an answer"
 
 echo "--- After the flood"
 sleep 5
