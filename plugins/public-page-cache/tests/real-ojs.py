@@ -59,7 +59,6 @@ class Reply:
 
 
 def say(path, headers=None, method='GET', form=None):
-    # As a browser would: with no User-Agent, OJS did not sign anybody in.
     headers = {'Host': 'journal.test', 'X-Forwarded-Proto': 'https', 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', **(headers or {})}
     body = None
     if form is not None:
@@ -101,9 +100,10 @@ class Browser:
         if path.startswith(SITE):
             path = path[len(SITE):]
         if not self.jar and form is None:
-            return through_cloudflare(path)
-        headers = {'Cookie': '; '.join(f'{k}={v}' for k, v in self.jar.items())} if self.jar else {}
-        r = say(path, headers, form=form, **kw)
+            r = through_cloudflare(path)
+        else:
+            headers = {'Cookie': '; '.join(f'{k}={v}' for k, v in self.jar.items())} if self.jar else {}
+            r = say(path, headers, form=form, **kw)
         for cookie in r.cookies:
             pair, *attrs = cookie.split(';')
             k, v = pair.split('=', 1)
@@ -246,7 +246,7 @@ r = bob.go(ARTICLE)
 check('his own page, unmarked, with no session cookie sent', signed_in(r, 'qausernosub') and not r.marked, r.about())
 bob.jar.pop('OJSSID', None)
 r = bob.go(PDF)
-check('no subscription: refused the file, unmarked', not r.marked and r.body[:4] != b'%PDF', r.about())
+check('no subscription: refused the file, unmarked', r.status in (200, 302) and not r.marked and r.body[:4] != b'%PDF', r.about())
 r = bob.follow(bob.go('/ea/login/signOut'))
 r = bob.go(ARTICLE)
 check('signed out again: OJS answers him, signed-out page, unmarked', not signed_in(r, 'qausernosub') and not r.marked and bob.jar, r.about())
