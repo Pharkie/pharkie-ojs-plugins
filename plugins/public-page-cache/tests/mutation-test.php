@@ -40,6 +40,7 @@ $instead = [
     'institutions' => '->exists() && false;',
     'signed-in-late' => 'if (!$whole || headers_sent() || !$this->isOpenToAll()) {',
     'open-to-all' => '|| true;',
+    'part-of-page' => 'return false;',
 ];
 
 $edits = [];

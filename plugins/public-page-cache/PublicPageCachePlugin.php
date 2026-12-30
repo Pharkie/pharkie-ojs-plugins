@@ -61,7 +61,7 @@ class PublicPageCachePlugin extends GenericPlugin
     {
         $request = $args[0];
         $context = $request->getContext();
-        if (!$context || !PublicPageRules::isAnonymous($_SERVER, $_COOKIE)) {
+        if (!$context || !PublicPageRules::isAnonymous($_SERVER, $_COOKIE) || PublicPageRules::wantsPart($_SERVER)) {
             return Hook::CONTINUE;
         }
         $this->uri = (string) ($_SERVER['REQUEST_URI'] ?? '');

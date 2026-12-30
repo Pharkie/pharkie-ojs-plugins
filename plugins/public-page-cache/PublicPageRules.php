@@ -40,6 +40,17 @@ class PublicPageRules
     }
 
     /**
+     * True when only part of the page is asked for. The web server cuts the
+     * piece out after PHP has finished, so a marked reply could leave here as
+     * a fragment with nothing in this plugin able to tell. (Apache also still
+     * obeys Request-Range, an old spelling.)
+     */
+    public static function wantsPart(array $server): bool
+    {
+        return isset($server['HTTP_RANGE']) || isset($server['HTTP_REQUEST_RANGE']); // guard: part-of-page
+    }
+
+    /**
      * What kind of cacheable request this is, or null. Matched on the raw
      * request line, so an odd spelling of an address (encoded, doubled slash,
      * /index.php/, a query string) is never recognised. /index.php/... is left

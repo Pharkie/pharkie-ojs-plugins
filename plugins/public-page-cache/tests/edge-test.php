@@ -9,7 +9,10 @@
  *
  * The model keeps a reply only as Cloudflare documents for this rule's mode:
  * the rule matched, the reply names a lifetime in Cloudflare-CDN-Cache-Control,
- * and it carries no Set-Cookie. PLUGIN_DIR points it at another copy of the
+ * and it carries no Set-Cookie. Asked for part of a page it has, it cuts the
+ * part from its copy; asked for part of one it hasn't, it either fetches the
+ * whole page or passes the request on (its documents say it "may" do the
+ * first), so both are tried. PLUGIN_DIR points it at another copy of the
  * plugin (mutation-test.php).
  */
 
@@ -54,7 +57,17 @@ function origin(string $uri, array $headers, string $method): array
         [$k, $v] = explode(':', $l, 2);
         strtolower($k) === 'set-cookie' ? $h['set-cookie'][] = trim($v) : $h[strtolower($k)] = trim($v);
     }
-    return ['status' => (int) explode(' ', $lines[0])[1], 'headers' => $h, 'body' => $body];
+    $r = ['status' => (int) explode(' ', $lines[0])[1], 'headers' => $h, 'body' => $body];
+    $asked = array_change_key_case($headers);
+    return part($r, $asked['range'] ?? $asked['request-range'] ?? ''); // as Apache does, after PHP
+}
+function part(array $r, string $range): array
+{
+    if ($r['status'] === 200 && preg_match('/^bytes=(\d+)-(\d+)$/', $range, $m)) {
+        $r['status'] = 206;
+        $r['body'] = substr($r['body'], (int) $m[1], $m[2] - $m[1] + 1);
+    }
+    return $r;
 }
 
 // --- the edge ---------------------------------------------------------------
@@ -74,16 +87,19 @@ $rule = json_decode(file_get_contents("{$dir}/cloudflare-rule.json"), true, 32, 
 $compiled = compileRule($rule['expression']);
 $matches = eval("return fn (array \$r): bool => {$compiled};");
 $edge = [];
+$passRangeOn = false;
 
 function visit(string $uri, array $headers = [], string $method = 'GET'): array
 {
-    global $edge, $matches;
+    global $edge, $matches, $passRangeOn;
     $lower = array_change_key_case($headers);
     $eligible = $matches(['host' => HOST, 'method' => $method, 'path' => explode('?', $uri)[0], 'cookie' => $lower['cookie'] ?? '', 'headers' => $lower]);
-    if ($eligible && isset($edge[$uri])) { return $edge[$uri] + ['hit' => true]; }
+    $range = $lower['range'] ?? '';
+    if ($eligible && isset($edge[$uri])) { return part($edge[$uri], $range) + ['hit' => true]; }
+    if ($eligible && !$passRangeOn) { unset($headers['Range']); }
     $r = origin($uri, $headers, $method);
     if ($eligible && preg_match('/max-age=[1-9]/', $r['headers']['cloudflare-cdn-cache-control'] ?? '') && !$r['headers']['set-cookie']) { $edge[$uri] = $r; }
-    return $r + ['hit' => false];
+    return part($r, $range) + ['hit' => false];
 }
 function clean(array $r): bool { return !$r['headers']['set-cookie'] && !preg_match('/csrf|tok[0-9a-f]{24}|sess[0-9a-f]{24}|Name-of-/', $r['body'] . json_encode($r['headers'])); }
 
@@ -131,10 +147,28 @@ visit('/ea/article/view/200');
 $r2 = visit('/ea/article/view/200', ['Authorization' => 'Bearer x']);
 check('API key holder: own page, before and after a copy exists', str_contains($r['body'], 'Name-of-api') && !$r2['hit'] && str_contains($r2['body'], 'Name-of-api'));
 
+echo "Asking for part of a page never leaves a part as the saved copy\n";
+$first = ['Range' => 'bytes=0-99'];
+foreach ([false, true] as $passRangeOn) {
+    $how = $passRangeOn ? 'Range passed on to us' : 'whole page fetched';
+    state([]);
+    $r = visit('/ea/article/view/200', $first);
+    check("{$how}: the visitor gets the part", $r['status'] === 206 && strlen($r['body']) === 100, $r['status']);
+    check($passRangeOn ? "{$how}: nothing saved" : "{$how}: the whole page saved", $passRangeOn ? $edge === [] : $edge['/ea/article/view/200']['status'] === 200);
+    $r = visit('/ea/article/view/200');
+    check("{$how}: the next visitor gets the whole page", $r['status'] === 200 && str_ends_with(rtrim($r['body']), '</html>'));
+    $r = visit('/ea/article/view/200', $first);
+    check("{$how}: a part of a saved page comes from Cloudflare", $r['hit'] && $r['status'] === 206);
+}
+$passRangeOn = false;
+
 echo "The journal alone is enough: it marks nothing for these, whatever Cloudflare's rule says\n";
 $marked = fn (string $u, array $h = [], string $m = 'GET') => isset(origin($u, $h, $m)['headers']['cloudflare-cdn-cache-control']);
 foreach (['session' => $reader, 'remember-me' => $remembered, 'any cookie at all' => ['Cookie' => 'x=1'], 'API key' => ['Authorization' => 'Bearer x'], 'API key OJS does not know' => ['Authorization' => 'Bearer unknown']] as $n => $h) {
     check("request with {$n}", !$marked('/ea/index', $h) && !$marked('/ea/article/view/100', $h));
+}
+foreach (['Range', 'Request-Range'] as $n) {
+    check("part of a page ({$n})", !$marked('/ea/index', [$n => 'bytes=0-499']) && !$marked('/ea/article/view/200/9', [$n => 'bytes=0-499']));
 }
 check('POST', !$marked('/ea/index', [], 'POST'));
 check('HEAD is treated as GET', $marked('/ea/index', [], 'HEAD'));
