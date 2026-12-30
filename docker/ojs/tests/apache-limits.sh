@@ -41,6 +41,11 @@ OJS_BASE_URL=http://localhost
 OJS_TIMEZONE=Europe/London
 OJS_API_KEY_SECRET=$PASS
 OJS_SMTP_ENABLED=Off
+OJS_JOURNAL_PATH=ea
+OJS_JOURNAL_NAME="Test Journal"
+OJS_JOURNAL_ACRONYM=TJ
+OJS_JOURNAL_CONTACT_NAME="Test Contact"
+OJS_JOURNAL_CONTACT_EMAIL=contact@test.invalid
 VARS
 } > "$ENV_FILE"
 dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.staging.yml "$@"; }
@@ -73,27 +78,40 @@ echo "--- Config"
 [[ $(docker exec "$OJS" apache2ctl -t 2>&1) == *"Syntax OK"* ]] && ok "apache2ctl -t" || bad "apache2ctl -t"
 [[ $(docker exec "$OJS" apache2ctl -M 2>/dev/null) == *mpm_prefork* ]] && ok "prefork is the MPM in use" || bad "not prefork: the worker settings do nothing"
 got=$(docker inspect -f '{{.HostConfig.CpuShares}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' "$OJS")
-[ "$got" = "512 1610612736 3221225472" ] && ok "ojs: cpu_shares, memory, memory+swap" || bad "ojs limits are '$got'"
+[ "$got" = "421 1610612736 1879048192" ] && ok "ojs: cpu_shares, memory, memory+swap" || bad "ojs limits are '$got'"
 got=$(docker exec "$OJS" cat /proc/sys/net/ipv4/tcp_abort_on_overflow)
 [ "$got" = 1 ] && ok "a full queue resets connections" || bad "tcp_abort_on_overflow is '$got'"
 got=$(docker inspect -f '{{.HostConfig.CpuShares}}' "$DB")
-[ "$got" = 512 ] && ok "ojs-db: cpu_shares" || bad "ojs-db cpu_shares is '$got'"
+[ "$got" = 421 ] && ok "ojs-db: cpu_shares" || bad "ojs-db cpu_shares is '$got'"
+# The weight the kernel really uses (a container with no setting has 100).
+weight=$(docker exec "$OJS" cat /sys/fs/cgroup/cpu.weight)
+echo "cpu.weight=$weight, $(runc --version | head -1)"
+[ "$weight" -le 50 ] && ok "at most half the CPU weight of an unset container" || bad "cpu.weight is $weight"
+echo "PHP memory_limit: $(docker exec "$OJS" php -r 'echo ini_get("memory_limit");')"
+
+echo "--- A journal with the sample issues"
+docker exec "$OJS" mkdir -p /data
+docker cp fixtures/sample-issues "$OJS:/data/sample-issues" >/dev/null
+setup=$(docker exec "$OJS" bash /scripts/ojs/setup-ojs.sh --with-sample-data 2>&1) ||
+  { tail -20 <<<"$setup"; echo "Journal setup failed." >&2; exit 1; }
 # shellcheck disable=SC2016
 docker exec "$OJS" sh -c 'echo "<?php sleep((int)(\$_GET[\"s\"] ?? 0)); echo 1;" > /var/www/html/zz_limits_test.php'
 
-# load PATH CONCURRENCY TOTAL: each request's status and seconds, then a summary.
+# load PATH|FILE-OF-PATHS CONCURRENCY TOTAL: a summary by status of the seconds
+# each request took. With a file, the requests go round its paths.
 load() {
-  python3 - "http://127.0.0.1:$PORT$1" "$2" "$3" <<'PY'
-import collections, concurrent.futures, sys, time, urllib.error, urllib.request
-url, concurrency, total = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+  python3 - "http://127.0.0.1:$PORT" "$1" "$2" "$3" <<'PY'
+import collections, concurrent.futures, os, sys, time, urllib.error, urllib.request
+base, what, concurrency, total = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+paths = open(what).read().split() if os.path.isfile(what) else [what]
 class Stay(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 opener = urllib.request.build_opener(Stay)
-def get(_):
+def get(n):
     start = time.monotonic()
     try:
-        req = urllib.request.Request(url, headers={"Host": "localhost"})
+        req = urllib.request.Request(base + paths[n % len(paths)], headers={"Host": "localhost"})
         with opener.open(req, timeout=90) as r:
             r.read()
             code = r.status
@@ -123,26 +141,85 @@ watch_peak() {  # OUTFILE: until killed, the most Apache processes seen
 }
 PEAK=$(mktemp)
 
-# The first of OJS's own pages that renders (a redirect is followed by nobody
-# here). This is a bare install with no journal, lighter than a real article.
-PAGE=""
-for p in /index.php/index/en/login /index.php/index/login /index.php/index/en /index.php/index /index/en/login; do
-  code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' "http://127.0.0.1:$PORT$p")
-  echo "$p -> $code"
-  [ "$code" = 200 ] && { PAGE=$p; break; }
-done
-[ -n "$PAGE" ] || { echo "No OJS page answered 200." >&2; exit 1; }
+# Real reader pages from the imported issues: every article page, the issue
+# pages, the archive, search and the article PDFs, keeping those that answer 200.
+base="http://127.0.0.1:$PORT"
+page() { curl -s -H 'Host: localhost' "$base$1"; }
+PAGES=$(mktemp)
+{
+  echo /index.php/ea/issue/archive
+  echo /index.php/ea/search/search?query=therapy
+  issues=$(page /index.php/ea/issue/archive | grep -oE '/ea/issue/view/[0-9]+' | sort -u)
+  for i in $issues; do
+    echo "/index.php$i"
+    page "/index.php$i" | grep -oE '/ea/article/(view|download)/[0-9]+(/[0-9]+)?' | sort -u | sed 's#^#/index.php#'
+  done
+} > "$PAGES.all"
+while read -r p; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' "$base$p")
+  [ "$code" = 200 ] && echo "$p"
+done < "$PAGES.all" > "$PAGES"
+echo "Pages that answer 200: $(wc -l < "$PAGES") of $(wc -l < "$PAGES.all")"
+[ "$(grep -c '/article/view/' "$PAGES")" -ge 10 ] || { echo "Too few article pages to measure with." >&2; exit 1; }
 
 echo "--- Real pages, quiet (1 at a time)"
-load "$PAGE" 1 5
+load "$PAGES" 1 20
 
+# Memory of each Apache process as the kernel shares it out (PSS: a shared page
+# is divided among those sharing it), sampled until the stop file appears.
+cat > "$PAGES.pss.py" <<'PY'
+import json, os, subprocess, sys, time
+container, stop, out = sys.argv[1:]
+best = {"processes": 0, "max_worker_pss": 0, "max_total_pss": 0, "max_total_rss": 0, "max_total_swap": 0,
+        "max_cgroup_anon": 0, "max_cgroup_current": 0, "total_pss_per_process": 0}
+cid = subprocess.check_output(["docker", "inspect", "-f", "{{.Id}}", container], text=True).strip()
+group = f"/sys/fs/cgroup/system.slice/docker-{cid}.scope"
+while not os.path.exists(stop):
+    top = subprocess.run(["docker", "top", container, "-eo", "pid,comm"], capture_output=True, text=True).stdout
+    procs = []
+    for line in top.splitlines()[1:]:
+        pid, comm = line.split(None, 1)
+        if comm.strip() != "apache2":
+            continue
+        try:
+            with open(f"/proc/{pid}/smaps_rollup") as f:
+                procs.append({l.split(":")[0]: int(l.split()[1]) // 1024 for l in f if l.endswith("kB\n")})
+        except OSError:
+            pass
+    if procs:
+        total = sum(p["Pss"] for p in procs)
+        best["processes"] = max(best["processes"], len(procs))
+        best["max_worker_pss"] = max(best["max_worker_pss"], max(p["Pss"] for p in procs))
+        if total > best["max_total_pss"]:
+            best["max_total_pss"] = total
+            best["total_pss_per_process"] = total // len(procs)
+        best["max_total_rss"] = max(best["max_total_rss"], sum(p["Rss"] for p in procs))
+        best["max_total_swap"] = max(best["max_total_swap"], sum(p.get("SwapPss", 0) for p in procs))
+    with open(group + "/memory.current") as f:
+        best["max_cgroup_current"] = max(best["max_cgroup_current"], int(f.read()) >> 20)
+    with open(group + "/memory.stat") as f:
+        anon = next(int(l.split()[1]) for l in f if l.startswith("anon "))
+    best["max_cgroup_anon"] = max(best["max_cgroup_anon"], anon >> 20)
+    time.sleep(0.5)
+with open(out, "w") as f:
+    json.dump(best, f)
+PY
+
+echo "--- Memory: 48 at a time, 2000 requests, every worker busy"
+sudo python3 -I "$PAGES.pss.py" "$OJS" "$PAGES.stop" "$PAGES.json" & S=$!
+out=$(load "$PAGES" 48 2000); echo "$out"
+touch "$PAGES.stop"; wait "$S"
+echo "Memory, MB: $(cat "$PAGES.json")"
+MEM_PSS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["max_total_pss"])' "$PAGES.json") || MEM_PSS=99999
+# Room is left beside Apache for a command-line job and the kernel's own use.
+[ "$MEM_PSS" -le 1228 ] && ok "Apache at its busiest is under 80% of the limit: ${MEM_PSS} MB" || bad "Apache used ${MEM_PSS} MB of 1536"
+
+PEAK=$(mktemp)
 echo "--- Real pages, 100 at a time, 600 requests"
 watch_peak "$PEAK" & W=$!
-out=$(load "$PAGE" 100 600); echo "$out"
+out=$(load "$PAGES" 100 600); echo "$out"
 kill "$W" 2>/dev/null; wait "$W" 2>/dev/null
 echo "Apache processes at peak: $(cat "$PEAK")"
-echo "Memory peak, bytes: ojs $(docker exec "$OJS" cat /sys/fs/cgroup/memory.peak), ojs-db $(docker exec "$DB" cat /sys/fs/cgroup/memory.peak)"
-docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' "$OJS" "$DB"
 [ "$(cat "$PEAK")" -le 25 ] && ok "no more than 24 workers" || bad "more than 24 workers"
 grep -q '^200 ' <<<"$out" && ok "pages are served during the flood" || bad "no page was served during the flood"
 
@@ -164,9 +241,9 @@ served=$(echo "$out" | sed -nE 's/^200 .* max=([0-9]+)\..*/\1/p')
 
 echo "--- After the flood"
 sleep 5
-out=$(load "$PAGE" 1 3); echo "$out"
+out=$(load /index.php/ea/issue/archive 1 3); echo "$out"
 grep -q '^200 count=3 ' <<<"$out" && ok "serves normally again" || bad "did not recover"
 kills=$(docker exec "$OJS" sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events)
 [ "$kills" = 0 ] && ok "no process killed for memory" || bad "oom_kill=$kills"
-rm -f "$PEAK"
+rm -f "$PEAK" "$PAGES" "$PAGES".*
 exit $fail
