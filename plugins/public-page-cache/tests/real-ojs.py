@@ -207,6 +207,11 @@ def ojs_php(code):
         sys.exit(f'PHP in OJS failed: {p.stdout[-500:]} {p.stderr[-500:]}')
 
 
+def plugin(on):
+    sql(f"UPDATE plugin_settings SET setting_value='{on}' WHERE plugin_name='publicpagecacheplugin' AND setting_name='enabled'")
+    ojs_php('Illuminate\\Support\\Facades\\Cache::flush();')
+
+
 def background():
     print('OJS picks the request for background work after the reply')
     due = "Illuminate\\Support\\Facades\\Cache::forget('schedule::taskRunner::lastRunAt');"
@@ -249,6 +254,7 @@ def for_minutes(seconds):
 
 
 if sys.argv[2:] == ['background']:
+    plugin('1')
     background()
     print(f'{failures} of {checks} FAILED')
     sys.exit(1 if failures else 0)
@@ -377,9 +383,7 @@ check(f'{len(saved)} saved replies hold none of the {len(seen_secrets)} session 
       and not [p for p, r in saved.items() for s in [*seen_secrets, 'qausersub', 'qausernosub', 'catreader', 'Catnewreader'] if s in r.text or s in str(r.h)])
 
 print('With the plugin off (so the checks above can fail)')
-sql("UPDATE plugin_settings SET setting_value='0' WHERE plugin_name='publicpagecacheplugin' AND setting_name='enabled'")
-subprocess.run(['docker', 'exec', '-u', 'www-data', os.environ['OJS'], 'php', '-r',
-                "require '/var/www/html/tools/bootstrap.php'; Illuminate\\Support\\Facades\\Cache::flush();"], capture_output=True)
+plugin('0')
 r = say(ARTICLE)
 check('OJS alone: a cookie and a token on every page, unmarked', r.status == 200 and not r.marked and r.cookies and r.token, r.about())
 r = say(PDF)

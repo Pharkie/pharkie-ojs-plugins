@@ -41,7 +41,8 @@ The journal also refuses to mark a reply when: it is not a plain 200 (or the
 one redirect below); the page is incomplete; the token or session id is still
 anywhere in it; another plugin set a cookie; the visitor turned out to be signed
 in; the page shows full text that is not open to all; the request asked for only
-part of the page (below); the request used a forged host; the journal has more than one language; or **any institutional
+part of the page (below); OJS picked the request for background work (below);
+the request used a forged host; the journal has more than one language; or **any institutional
 subscription exists**, since those let readers in by network address, with no
 cookie to tell them apart. Adding one turns this off by itself.
 
@@ -68,19 +69,39 @@ Range Requests is off (the default, and this rule leaves it so), it "may" drop
 the header and fetch the whole page. If it passes the header on instead, that
 reply is not kept, and the next ordinary request fills the cache.
 
+## Replies OJS sizes itself
+
+About once a minute, and while jobs are queued, OJS picks one request to do
+background work after the reply. It then declares the page's length and closes
+the connection. Taking the token out after that would leave the visitor waiting
+for bytes that never come, so the plugin leaves that reply exactly as OJS made
+it: cookie and token in place, not marked, not kept.
+
 ## How soon a correction shows
 
-Within an hour with nobody doing anything. At once after a purge, which is free:
+**Up to an hour late, unless somebody purges.** That includes an article
+withdrawn or put behind the paywall: until then, signed-out visitors may still
+be given the old page. If our server is failing, Cloudflare may go on serving a
+copy for one further hour. A purge acts at once and is free (up to 5 a minute):
 
 ```bash
+# One article: its page, its padlocked links, its citations, and the lists it is in. N is its number.
 curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$Z/purge_cache" -H "Authorization: Bearer $T" \
-  --json '{"hosts":["journal.existentialanalysis.org.uk"]}'      # needs Zone > Cache Purge
+  --json '{"prefixes":["journal.existentialanalysis.org.uk/ea/article/view/N","journal.existentialanalysis.org.uk/ea/citationstylelanguage","journal.existentialanalysis.org.uk/ea/issue","journal.existentialanalysis.org.uk/ea/index"]}'
+
+# The whole journal:
+#   --json '{"hosts":["journal.existentialanalysis.org.uk"]}'
 ```
 
-Purge after publishing an issue, a correction or a retraction, after an OJS or
-plugin upgrade, when an article stops being open access, and when archive mode
-goes on at cut-over. If our server is failing, Cloudflare may go on serving a
-copy for one further hour.
+The answer must say `"success": true`. The token needs Zone > Cache Purge.
+
+Purge the article after a correction, a retraction, or its access closing. Purge
+the whole journal after publishing or withdrawing an issue, after an OJS or
+plugin upgrade, and when archive mode goes on at cut-over.
+
+Purging a single address by URL works only because the rule also matches
+Cloudflare's own `PURGE` requests; without that Cloudflare reports success and
+removes nothing.
 
 ## Statistics and monitoring
 
@@ -103,7 +124,9 @@ copy for one further hour.
    cache rules. The second fetch of a page should say `cf-cache-status: HIT`, and
    never when a cookie is sent.
 
-Undo: disable the rule and purge. The plugin can stay on or be disabled in OJS.
+**Undo: disable the rule, then purge.** Turning the plugin off is not an undo by
+itself: copies already kept go on being served for up to an hour, two if the
+server is failing. Once the rule is off, the plugin can stay on or be disabled.
 The SEA's own runbook is in Harbour's `docs/journal-page-cache.md` (private).
 
 ## Tests
@@ -123,8 +146,9 @@ plugins/public-page-cache/tests/real-ojs.sh             # needs Docker, and no j
 
 It covers signed-out pages, citations and the padlocked link's redirect; a
 subscriber, a "remember me" reader and a new registration who each start on a
-saved page; files, sign-in and registration pages, API keys, forged hosts, `Range`
-and institutions; and the plugin switched off, to show the checks can fail. All
+saved page; requests OJS picks for background work, and page after page for
+three and a half minutes; files, sign-in and registration pages, API keys, forged hosts, `Range`
+and institutions; and the plugin switched off, or that protection taken out, to show the checks can fail. All
 three run in CI (`.github/workflows/public-page-cache.yml`) when any of this
 changes, or OJS's image does.
 
