@@ -40,8 +40,8 @@ a reader in by itself.
 The journal also refuses to mark a reply when: it is not a plain 200 (or the
 one redirect below); the page is incomplete; the token or session id is still
 anywhere in it; another plugin set a cookie; the visitor turned out to be signed
-in; the page shows full text that is not open to all; the request used a forged
-host; the journal has more than one language; or **any institutional
+in; the page shows full text that is not open to all; the request asked for only
+part of the page (below); the request used a forged host; the journal has more than one language; or **any institutional
 subscription exists**, since those let readers in by network address, with no
 cookie to tell them apart. Adding one turns this off by itself.
 
@@ -56,6 +56,17 @@ cookie to tell them apart. Adding one turns this off by itself.
 
 Open-access files could be kept in principle. They are left out because a
 mistake there would publish a subscriber's PDF, and that was not provable here.
+
+## Requests for part of a page
+
+A `Range` request gets a fragment (a 206), which the web server cuts out after
+OJS has finished. A fragment must never be kept as the page, so the journal does
+not mark a reply to any request with a `Range` header. From Cloudflare's
+[documents](https://developers.cloudflare.com/cache/reference/range-requests/):
+it answers a range from a whole copy if it has one; if it has none, and Origin
+Range Requests is off (the default, and this rule leaves it so), it "may" drop
+the header and fetch the whole page. If it passes the header on instead, that
+reply is not kept, and the next ordinary request fills the cache.
 
 ## How soon a correction shows
 
@@ -102,10 +113,24 @@ php plugins/public-page-cache/tests/edge-test.php       # who can be given whose
 php plugins/public-page-cache/tests/mutation-test.php   # takes out each protection in turn; the tests must then fail
 ```
 
-They run the real plugin and the real rule. OJS is a stand-in that copies the
-order OJS 3.5.0-7 sends things in, read from its source, and Cloudflare is a
-model written from its documents. **Not proved here:** the plugin inside a real
-OJS under Apache, and Cloudflare's real behaviour. Run it on a real OJS before relying on it.
+Those two run the real plugin and the real rule against a stand-in for OJS and a
+model of Cloudflare. Then the same questions are asked of a **real OJS**, built
+from this repository's image on a throwaway database with the sample issues:
+
+```bash
+plugins/public-page-cache/tests/real-ojs.sh             # needs Docker, and no journal stack running
+```
+
+It covers signed-out pages, citations and the padlocked link's redirect; a
+subscriber, a "remember me" reader and a new registration who each start on a
+saved page; files, sign-in and registration pages, API keys, forged hosts, `Range`
+and institutions; and the plugin switched off, to show the checks can fail. All
+three run in CI (`.github/workflows/public-page-cache.yml`) when any of this
+changes, or OJS's image does.
+
+**Not proved here:** Cloudflare's real behaviour. Its documents do not say
+outright that this rule's mode accepts the Cloudflare-only header beside
+`no-store`; if it does not, nothing is kept and nothing is unsafe.
 
 Cloudflare's documents, read 30 December 2026:
 [cache rule settings](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/),
