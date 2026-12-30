@@ -67,6 +67,18 @@ docker compose -f docker-compose.yml -f docker-compose.staging.yml exec -u www-d
   php -d memory_limit=2048M tools/upgrade.php upgrade
 ```
 
+The journal's container is limited to 1536 MB plus 256 MB of swap
+(`docker-compose.yml`). The upgrade shares that, with Apache held while the
+database and code differ. If a job is killed for memory, raise the limit for
+that job and put it back afterwards:
+
+```bash
+ID=$(docker compose -f docker-compose.yml -f docker-compose.staging.yml ps -q ojs)
+docker update --memory 2560m --memory-swap 2816m "$ID"
+# ... run the job ...
+docker update --memory 1536m --memory-swap 1792m "$ID"
+```
+
 As `www-data`, so the files it writes stay writable by Apache.
 
 ## Upgrading to a new release

@@ -95,6 +95,27 @@ services:
       dockerfile: docker/ojs/Dockerfile  # Extends pkpofficial/ojs:3_5_0-7 (docs/ojs-upgrade.md)
     platform: linux/amd64  # OJS base image is amd64 only
     restart: unless-stopped
+    # CPU: a weight, not a cap. It costs nothing while the box is idle. Docker
+    # turns cpu_shares into cgroup v2 cpu.weight, and a container with no
+    # setting (Harbour's) has weight 100. runc 1.3.2 and later make 421 into
+    # weight 50, so each Harbour container gets twice this one's share; an
+    # older runc makes it 16, so six times. No one number gives twice on both.
+    cpu_shares: 421
+    # A full queue must fail fast. By default Linux lets a burst of connections
+    # believe they are open and retries them quietly for a minute or more;
+    # with this it resets them and Caddy answers 502 (most refusals take about
+    # 3 s, Caddy's dial timeout). This container's network only, whose one
+    # client is Caddy.
+    sysctls:
+      - net.ipv4.tcp_abort_on_overflow=1
+    # Memory: above this the kernel drops the journal's file cache, then swaps
+    # up to 256 MB of its processes (the box's one swap file is shared by
+    # everything, on the same disk). Past that it kills a process inside this
+    # container, usually one Apache child, which Apache replaces. Sized from
+    # the measured memory per worker (docker/ojs/apache.conf). To run a bigger
+    # command-line job, see docs/ojs-upgrade.md.
+    mem_limit: 1536m
+    memswap_limit: 1792m
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -210,6 +231,10 @@ services:
   ojs-db:
     image: mariadb:10.11
     restart: unless-stopped
+    # Same CPU weight as the journal (see ojs). No memory limit: its buffer pool
+    # and the 24 Apache workers already bound it, and killing a database is
+    # worse than the memory it would save.
+    cpu_shares: 421
     security_opt:
       - no-new-privileges:true
     cap_drop:
