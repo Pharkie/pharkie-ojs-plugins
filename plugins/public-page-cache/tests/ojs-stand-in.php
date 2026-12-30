@@ -115,6 +115,18 @@ namespace {
         exit;
     };
 
+    // PKPContainer::flushOutputBuffer(), which OJS calls at shutdown when it has
+    // picked this request for scheduled tasks or queued jobs.
+    if ($state['backgroundWork'] ?? false) {
+        register_shutdown_function(function () {
+            header('Connection: close');
+            header('Content-Encoding: none');
+            if (ob_get_length() > 0) { header('Content-Length: ' . ob_get_length()); }
+            while (ob_get_level() > 0) { ob_end_flush(); }
+            flush();
+        });
+    }
+
     (new APP\plugins\generic\publicPageCache\PublicPageCachePlugin())->register('generic', '');
     Hook::call('Dispatcher::dispatch', [$v]);
 

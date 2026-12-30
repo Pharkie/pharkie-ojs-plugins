@@ -102,6 +102,12 @@ class PublicPageRules
         foreach ($headers as $line) {
             [$name, $value] = array_map('trim', array_pad(explode(':', $line, 2), 2, ''));
             $name = strtolower($name);
+            // OJS picks some requests to do background work after the reply
+            // (scheduled tasks once a minute, queued jobs). It then sends the
+            // length first and tells the connection to close. Taking anything
+            // out after that would leave the visitor waiting for bytes that
+            // never come, so such a reply goes as OJS made it, unmarked.
+            if (in_array($name, ['content-length', 'content-encoding', 'connection'], true)) return null; // guard: background-work
             if ($name === 'content-type') {
                 $type = strtolower($value);
             } elseif ($name === 'set-cookie') {

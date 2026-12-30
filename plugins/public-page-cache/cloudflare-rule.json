@@ -7,5 +7,5 @@
     "browser_ttl": { "mode": "respect_origin" }
   },
   "enabled": true,
-  "expression": "(http.host eq \"journal.existentialanalysis.org.uk\") and (http.request.method in {\"GET\" \"HEAD\"}) and not (len(http.cookie) > 0) and not (len(http.request.headers[\"authorization\"]) > 0) and ((http.request.uri.path eq \"/ea/index\") or starts_with(http.request.uri.path, \"/ea/issue/\") or starts_with(http.request.uri.path, \"/ea/article/\") or starts_with(http.request.uri.path, \"/ea/citationstylelanguage/\"))"
+  "expression": "(http.host eq \"journal.existentialanalysis.org.uk\") and (http.request.method in {\"GET\" \"HEAD\" \"PURGE\"}) and not (len(http.cookie) > 0) and not (len(http.request.headers[\"authorization\"]) > 0) and ((http.request.uri.path eq \"/ea/index\") or starts_with(http.request.uri.path, \"/ea/issue/\") or starts_with(http.request.uri.path, \"/ea/article/\") or starts_with(http.request.uri.path, \"/ea/citationstylelanguage/\"))"
 }

@@ -111,6 +111,7 @@ echo "The rule itself\n";
 $p = $rule['action_parameters'];
 check('keeps only what the journal marks', $p['edge_ttl'] === ['mode' => 'bypass_by_default'], $p);
 check('sets no lifetime of its own (that would make Cloudflare drop cookies and keep anything)', !isset($p['edge_ttl']['default'], $p['edge_ttl']['status_code_ttl']));
+check('covers Cloudflare\'s own purge requests (without PURGE, purging one address does nothing)', $matches(['host' => HOST, 'method' => 'PURGE', 'path' => '/ea/index', 'cookie' => '', 'headers' => []]));
 check('leaves the browser header alone', $p['browser_ttl'] === ['mode' => 'respect_origin']);
 
 echo "Signed-out visitors share a copy with nothing of anybody's in it\n";
@@ -161,6 +162,18 @@ foreach ([false, true] as $passRangeOn) {
     check("{$how}: a part of a saved page comes from Cloudflare", $r['hit'] && $r['status'] === 206);
 }
 $passRangeOn = false;
+
+echo "OJS picks the request for background work after the reply\n";
+state(['backgroundWork' => true]);
+foreach (['/ea/index', '/ea/article/view/200', '/ea/citationstylelanguage/get/apa?submissionId=8500&publicationId=18040', '/ea/article/view/200/9'] as $u) {
+    $r = visit($u);
+    $length = $r['headers']['content-length'] ?? null;
+    check("{$u}: as long as it says it is", $length === null ? $r['body'] === '' : (int) $length === strlen($r['body']), [$length, strlen($r['body'])]);
+    check("{$u}: not marked, not saved", !isset($r['headers']['cloudflare-cdn-cache-control']) && $edge === []);
+}
+$r = visit('/ea/index');
+check('the page is OJS\'s own, cookie and token in place', $r['headers']['set-cookie'] && str_contains($r['body'], 'csrf-token'));
+state([]);
 
 echo "The journal alone is enough: it marks nothing for these, whatever Cloudflare's rule says\n";
 $marked = fn (string $u, array $h = [], string $m = 'GET') => isset(origin($u, $h, $m)['headers']['cloudflare-cdn-cache-control']);

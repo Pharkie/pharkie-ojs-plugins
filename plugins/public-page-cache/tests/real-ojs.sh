@@ -11,6 +11,9 @@ cd "$(dirname "$0")/../../.." || exit 2
 
 PROJECT=ojs-page-cache
 ENV_FILE=$(mktemp)
+RULES=plugins/public-page-cache/PublicPageRules.php
+RULES_KEPT=$(mktemp)
+cp "$RULES" "$RULES_KEPT"
 
 if [ -n "$(docker ps -q --filter label=com.docker.compose.service=ojs)" ]; then
   echo "A journal stack is already running here; stop it first." >&2
@@ -58,6 +61,8 @@ dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml
 MADE_NET=""
 docker network inspect sea-net >/dev/null 2>&1 || { docker network create sea-net >/dev/null && MADE_NET=1; }
 cleanup() {
+  cat "$RULES_KEPT" > "$RULES"
+  rm -f "$RULES_KEPT"
   dc down -v >/dev/null 2>&1
   [ -n "$MADE_NET" ] && docker network rm sea-net >/dev/null 2>&1
   rm -f "$ENV_FILE"
@@ -81,13 +86,18 @@ docker exec "$OJS" bash /scripts/ojs/setup-ojs.sh --with-sample-data > /tmp/setu
 
 # OJS's installer narrows the config to the host it was run from (localhost).
 # The next start writes the real one again, so start it as a server would.
-docker restart "$OJS" >/dev/null
-for _ in $(seq 1 60); do
-  up=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: journal.test' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8081/ea/login)
-  [ "$up" = 200 ] && break
-  sleep 2
-done
-[ "$up" = 200 ] || { docker logs --tail 30 "$OJS" 2>&1 | cut -c1-600; echo "OJS did not come back: $up" >&2; exit 1; }
+restart() {
+  docker restart "$OJS" >/dev/null
+  for _ in $(seq 1 60); do
+    up=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: journal.test' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8081/ea/login)
+    [ "$up" = 200 ] && return
+    sleep 2
+  done
+  docker logs --tail 30 "$OJS" 2>&1 | cut -c1-600
+  echo "OJS did not come back: $up" >&2
+  exit 1
+}
+restart
 
 # shellcheck disable=SC2016
 sql() { docker exec -i "$OJS" sh -c 'mariadb --skip-ssl -N -h"$OJS_DB_HOST" -u"$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME"'; }
@@ -95,6 +105,19 @@ export -f sql
 export OJS
 python3 plugins/public-page-cache/tests/real-ojs.py http://127.0.0.1:8081
 status=$?
+
+echo "--- The background-work checks again, with that protection taken out: they must fail"
+grep -v 'guard: background-work' "$RULES_KEPT" > "$RULES"
+restart
+without=$(python3 plugins/public-page-cache/tests/real-ojs.py http://127.0.0.1:8081 background)
+echo "$without" | sed 's/  FAIL /  (expected) /'
+if [[ $without == *"FAIL"*"cut short"* ]]; then
+  echo "ok: without the protection the pages are cut short, and the checks say so"
+else
+  echo "FAIL: the checks did not notice"
+  status=1
+fi
+cat "$RULES_KEPT" > "$RULES"
 echo "--- What the plugin wrote to the error log"
 docker logs "$OJS" 2>&1 | grep -i publicPageCache | sort | uniq -c | head
 if [ "$status" != 0 ]; then

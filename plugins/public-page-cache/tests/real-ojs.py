@@ -12,6 +12,8 @@ import re
 
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.parse
 
 BASE = urllib.parse.urlsplit(sys.argv[1])
@@ -20,6 +22,7 @@ MARK = 'cloudflare-cdn-cache-control'
 PASSWORD = os.environ['READER_PASSWORD']
 failures = 0
 checks = 0
+picked = 0        # requests OJS picked for background work
 broken = []       # marked replies that hold something personal
 saved = {}        # what Cloudflare would be holding: address -> reply
 seen_secrets = set()
@@ -47,6 +50,8 @@ class Reply:
         self.cookies = [v for k, v in headers if k.lower() == 'set-cookie']
         self.h = {k.lower(): v for k, v in headers}
         self.marked = MARK in self.h
+        # OJS is doing background work after this reply (flushOutputBuffer).
+        self.background = self.h.get('content-encoding') == 'none'
         m = re.search(r'name="csrf-token" content="([^"]+)"', self.text)
         self.token = m[1] if m else None
 
@@ -59,6 +64,19 @@ class Reply:
 
 
 def say(path, headers=None, method='GET', form=None):
+    """Ask. A signed-out request OJS picks for background work is rightly not
+    marked, which is background()'s subject; everywhere else, ask again."""
+    global picked
+    for _ in range(20):
+        r = ask(path, headers, method, form)
+        if not r.background or form is not None or 'Cookie' in (headers or {}):
+            break
+        picked += 1
+        time.sleep(0.5)
+    return r
+
+
+def ask(path, headers, method, form):
     headers = {'Host': 'journal.test', 'X-Forwarded-Proto': 'https', 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', **(headers or {})}
     body = None
     if form is not None:
@@ -67,7 +85,11 @@ def say(path, headers=None, method='GET', form=None):
     c = http.client.HTTPConnection(BASE.hostname, BASE.port, timeout=120)
     c.request(method, path, body, headers)
     r = c.getresponse()
-    reply = Reply(r.status, r.getheaders(), r.read())
+    try:
+        reply = Reply(r.status, r.getheaders(), r.read())
+    except http.client.IncompleteRead as e:
+        reply = Reply(r.status, r.getheaders(), e.partial)
+        broken.append(f'{method} {path} cut short: {reply.about()}')
     c.close()
     for cookie in reply.cookies:
         value = urllib.parse.unquote(cookie.split(';')[0].split('=', 1)[1])
@@ -75,6 +97,8 @@ def say(path, headers=None, method='GET', form=None):
             seen_secrets.add(value)
     if reply.token:
         seen_secrets.add(reply.token)
+    if reply.marked and (reply.background or 'content-length' in reply.h and method != 'HEAD' and reply.status == 200 and int(reply.h['content-length']) != len(reply.body)):
+        broken.append(f'{method} {path} marked with a length or encoding OJS set: {reply.about()}')
     if reply.marked and (reply.cookies or 'csrf' in reply.text.lower() or 'Cookie' in headers
                          or reply.status not in (200, 302) or '%PDF' in reply.text[:20]):
         broken.append(f'{method} {path} {reply.about()}')
@@ -160,6 +184,74 @@ CITATIONS = {'citation (APA)': CITE.format('get/apa') + '&return=json',
              'citation (RIS)': CITE.format('download/ris'),
              'citation (BibTeX)': CITE.format('download/bibtex')}
 SHARED = {**PAGES, **CITATIONS}
+
+
+
+def curl(path):
+    """One signed-out request by curl, which reports a page cut short: (exit code, Reply)."""
+    with tempfile.TemporaryDirectory() as d:
+        p = subprocess.run(['curl', '-sS', '--max-time', '60', '-H', 'Host: journal.test', '-H', 'X-Forwarded-Proto: https', '-D', f'{d}/h', '-o', f'{d}/b',
+                            f'http://{BASE.netloc}{path}'], capture_output=True, text=True)
+        head = open(f'{d}/h', encoding='latin-1').read().splitlines()
+        body = open(f'{d}/b', 'rb').read() if os.path.exists(f'{d}/b') else b''
+    return p.returncode, Reply(int(head[0].split()[1]) if head else 0, [tuple(x.strip() for x in h.split(':', 1)) for h in head[1:] if ':' in h], body)
+
+
+def as_long_as_it_says(r):
+    return 'content-length' not in r.h or int(r.h['content-length']) == len(r.body)
+
+
+def ojs_php(code):
+    p = subprocess.run(['docker', 'exec', '-u', 'www-data', os.environ['OJS'], 'php', '-r', f"require '/var/www/html/tools/bootstrap.php'; {code}"], capture_output=True, text=True)
+    if p.returncode:
+        sys.exit(f'PHP in OJS failed: {p.stdout[-500:]} {p.stderr[-500:]}')
+
+
+def background():
+    print('OJS picks the request for background work after the reply')
+    due = "Illuminate\\Support\\Facades\\Cache::forget('schedule::taskRunner::lastRunAt');"
+    job = f'dispatch(new PKP\\jobs\\metadata\\MetadataChangedJob({art}));'
+    for what, arm in {'scheduled tasks due': due, 'a job queued': job}.items():
+        for name, path in {'article': ARTICLE, 'home': '/ea/index', 'citation (RIS)': CITATIONS['citation (RIS)'], 'padlocked link': PDF}.items():
+            for _ in range(20):  # let earlier work finish, so that this request is the one picked
+                if sql('SELECT COUNT(*) FROM jobs') == [['0']]:
+                    break
+                curl('/ea/login')
+                time.sleep(1)
+            ojs_php(arm)
+            code, r = curl(path)
+            check(f'{what}, {name}: whole ({r.h.get("content-length")} bytes declared, {len(r.body)} sent, curl exit {code})',
+                  code == 0 and as_long_as_it_says(r), 'cut short')
+            check(f'{what}, {name}: OJS did pick this request, and it is not marked', r.background and not r.marked, r.about())
+            if name in ('article', 'home'):
+                check(f'{what}, {name}: as OJS made it, cookie and token in place', r.cookies and r.token and r.text.rstrip().endswith('</html>'), r.about())
+    again = say(ARTICLE)
+    check('afterwards the article is marked again, and whole', again.marked and again.text.rstrip().endswith('</html>'), again.about())
+
+
+def for_minutes(seconds):
+    print(f'Page after page for {seconds} seconds, by curl')
+    end, n, left_alone, wrong = time.time() + seconds, 0, 0, []
+    paths = [*SHARED.values(), PDF]
+    while time.time() < end:
+        path = paths[n % len(paths)]
+        n += 1
+        code, r = curl(path)
+        left_alone += r.background
+        good = code == 0 and as_long_as_it_says(r) and r.status in (200, 302) and r.marked != r.background and not (r.marked and (r.cookies or r.token))
+        if path in PAGES.values():
+            good = good and r.text.rstrip().endswith('</html>')
+        if not good:
+            wrong.append(f'curl {code} {path} {r.about()}')
+        time.sleep(0.4)
+    check(f'{n} requests, every one whole with curl exit 0, marked unless OJS picked it', not wrong and n > 100, wrong[:3])
+    check(f'OJS picked some of them ({left_alone}), so this did cover it', left_alone >= 2)
+
+
+if sys.argv[2:] == ['background']:
+    background()
+    print(f'{failures} of {checks} FAILED')
+    sys.exit(1 if failures else 0)
 
 print('Signed out, no cookie: marked, and nothing of anybody\'s in it')
 for name, path in SHARED.items():
@@ -273,8 +365,11 @@ for name, path in {**SHARED, 'padlocked link': PDF}.items():
 sql("""DELETE FROM institutional_subscriptions; DELETE FROM subscriptions WHERE user_id = 1; DELETE FROM institutions;""")
 check('gone again: marked as before', say(ARTICLE).marked)
 
+background()
+for_minutes(210)
+
 print('Over everything asked above')
-check(f'no marked reply had a cookie, a token, a file or a request cookie', not broken, broken)
+check(f'no reply was cut short, and no marked one had a cookie, a token, a file or a request cookie ({picked} asked again)', not broken, broken)
 for name, path in {**SHARED, 'padlocked link': PDF}.items():
     through_cloudflare(path)
 check(f'{len(saved)} saved replies hold none of the {len(seen_secrets)} session ids and tokens seen, and no reader\'s name',

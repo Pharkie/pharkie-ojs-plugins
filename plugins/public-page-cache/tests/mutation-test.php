@@ -52,6 +52,7 @@ foreach (['PublicPageRules.php', 'PublicPageCachePlugin.php'] as $f) {
 }
 foreach ([
     'rule: visitors with a cookie' => ['not (len(http.cookie) > 0) and ', ''],
+    'rule: purging one address' => [' \"PURGE\"', ''],
     'rule: API keys' => ['not (len(http.request.headers[\"authorization\"]) > 0) and ', ''],
     'rule: keep only marked replies' => ['"bypass_by_default"', '"override_origin"'],
 ] as $name => [$from, $to]) {
