@@ -26,6 +26,7 @@ WordPress ↔ OJS integration. WP manages memberships via WooCommerce Subscripti
 - [`docs/smarter-similar-articles-plugin.md`](docs/smarter-similar-articles-plugin.md) — Smarter Similar Articles plugin: cached-similarity sidebar (replaces stock recommendBySimilarity)
 - [`docs/umami-analytics-plugin.md`](docs/umami-analytics-plugin.md) — Umami Analytics plugin: privacy-friendly reader analytics + custom events (downloads, paywall funnel, DOI clicks, search)
 - [`plugins/archive-mode/README.md`](plugins/archive-mode/README.md) — Archive Mode plugin: OJS as a read-only archive after Harbour cut-over (a notice on every page; no sign-in, registration, reset or purchase). One switch, `OJS_ARCHIVE_MOVED_TO`
+- [`docs/public-page-cache.md`](docs/public-page-cache.md) — Public Page Cache plugin: Cloudflare keeps copies of public pages for signed-out visitors; which pages, why nobody gets another reader's page, purge, deploy and undo
 - [`docs/shared-caddy.md`](docs/shared-caddy.md) — shared Caddy on a multi-project box: per-project `conf.d/*.caddy` drop-in snippets, no shared-file edits
 - `private/TODO.md` — roadmap (in private repo)
 

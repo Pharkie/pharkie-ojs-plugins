@@ -777,6 +777,12 @@ fi
 echo "[OJS] Enabling archive-mode plugin (site-wide)..."
 $MARIADB < /var/www/html/plugins/generic/archiveMode/install.sql
 
+# --- Enable Public Page Cache plugin ---
+# Only marks replies as shareable (docs/public-page-cache.md). Nothing keeps a
+# copy unless Cloudflare is in front with its rule on.
+echo "[OJS] Enabling public-page-cache plugin (site-wide)..."
+$MARIADB < /var/www/html/plugins/generic/publicPageCache/install.sql
+
 # --- Enable Archive Checker plugin (dev/staging only) ---
 if [ "${ARCHIVE_CHECKER_ENABLED:-1}" = "1" ]; then
   echo "[OJS] Enabling archive-checker plugin for journal $JOURNAL_ID..."
