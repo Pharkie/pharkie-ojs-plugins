@@ -23,6 +23,11 @@ namespace PKP\plugins {
     }
     class GenericPlugin
     {
+        // As in PKP\plugins\Plugin: a private property of the same name in the
+        // plugin is a fatal error on every page, enabled or not.
+        public $pluginPath;
+        public $pluginCategory;
+        public $request;
         public function register($c, $p, $m = null) { return true; }
         public function getEnabled() { return $GLOBALS['state']['enabled'] ?? true; }
     }

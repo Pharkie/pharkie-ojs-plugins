@@ -69,7 +69,7 @@ OJS=$(dc ps -q ojs)
 echo "Waiting for OJS to install..."
 for _ in $(seq 1 90); do
   logs=$(docker logs "$OJS" 2>&1)
-  [[ $logs == *"OJS install complete"* ]] && break
+  [[ $logs == *"OJS install complete"* || $logs == *"install may have failed"* ]] && break
   sleep 5
 done
 [[ $logs == *"OJS install complete"* ]] || { tail -30 <<<"$logs"; echo "OJS did not install." >&2; exit 1; }

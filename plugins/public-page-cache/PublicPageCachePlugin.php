@@ -27,8 +27,8 @@ use PKP\plugins\Hook;
 
 class PublicPageCachePlugin extends GenericPlugin
 {
-    private $request = null;
-    private $templateMgr = null;
+    private $visit = null;
+    private $page = null;
     private string $kind = '';
     private string $uri = '';
 
