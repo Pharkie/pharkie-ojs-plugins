@@ -95,6 +95,17 @@ services:
       dockerfile: docker/ojs/Dockerfile  # Extends pkpofficial/ojs:3_5_0-7 (docs/ojs-upgrade.md)
     platform: linux/amd64  # OJS base image is amd64 only
     restart: unless-stopped
+    # CPU: a weight, not a cap. It costs nothing while the box is idle; when
+    # Harbour and the journal both want the CPUs, Harbour's containers (default
+    # 1024) get twice this one's share.
+    cpu_shares: 512
+    # Memory: above this the kernel drops the journal's file cache, then swaps
+    # its processes (the journal slows, nothing else). Only when the swap
+    # allowance is used too does it kill a process inside this container,
+    # usually one Apache child, which Apache replaces. Room for 24 workers
+    # (see docker/ojs/apache.conf) and a command-line job beside them.
+    mem_limit: 1536m
+    memswap_limit: 3g
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -210,6 +221,10 @@ services:
   ojs-db:
     image: mariadb:10.11
     restart: unless-stopped
+    # Same CPU weight as the journal (see ojs). No memory limit: its buffer pool
+    # and the 24 Apache workers already bound it, and killing a database is
+    # worse than the memory it would save.
+    cpu_shares: 512
     security_opt:
       - no-new-privileges:true
     cap_drop:

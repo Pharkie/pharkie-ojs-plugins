@@ -1,0 +1,24 @@
+# Builds the journal's real image, installs OJS on a throwaway database and
+# checks the flood limits (docker/ojs/apache.conf, docker-compose.yml). Uses no
+# secrets and talks to no server of ours.
+name: Journal flood limits
+
+on:
+  pull_request:
+    paths:
+      - docker/ojs/**
+      - docker-compose.yml
+      - docker-compose.staging.yml
+      - .github/workflows/journal-limits.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  limits:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker/ojs/tests/apache-limits.sh
