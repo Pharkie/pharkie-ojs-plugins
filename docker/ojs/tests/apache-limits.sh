@@ -84,11 +84,15 @@ load() {
   python3 - "http://127.0.0.1:$PORT$1" "$2" "$3" <<'PY'
 import collections, concurrent.futures, sys, time, urllib.error, urllib.request
 url, concurrency, total = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+opener = urllib.request.build_opener(Stay)
 def get(_):
     start = time.monotonic()
     try:
         req = urllib.request.Request(url, headers={"Host": "localhost"})
-        with urllib.request.urlopen(req, timeout=90) as r:
+        with opener.open(req, timeout=90) as r:
             r.read()
             code = r.status
     except urllib.error.HTTPError as e:
@@ -117,12 +121,22 @@ watch_peak() {  # OUTFILE: until killed, the most Apache processes seen
 }
 PEAK=$(mktemp)
 
+# The first of OJS's own pages that renders (a redirect is followed by nobody
+# here). This is a bare install with no journal, lighter than a real article.
+PAGE=""
+for p in /index.php/index/en/login /index.php/index/login /index.php/index/en /index.php/index /index/en/login; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' "http://127.0.0.1:$PORT$p")
+  echo "$p -> $code"
+  [ "$code" = 200 ] && { PAGE=$p; break; }
+done
+[ -n "$PAGE" ] || { echo "No OJS page answered 200." >&2; exit 1; }
+
 echo "--- Real pages, quiet (1 at a time)"
-load /index.php/index/en 1 5
+load "$PAGE" 1 5
 
 echo "--- Real pages, 100 at a time, 600 requests"
 watch_peak "$PEAK" & W=$!
-out=$(load /index.php/index/en 100 600); echo "$out"
+out=$(load "$PAGE" 100 600); echo "$out"
 kill "$W" 2>/dev/null; wait "$W" 2>/dev/null
 echo "Apache processes at peak: $(cat "$PEAK")"
 echo "Memory peak, bytes: ojs $(docker exec "$OJS" cat /sys/fs/cgroup/memory.peak), ojs-db $(docker exec "$DB" cat /sys/fs/cgroup/memory.peak)"
@@ -144,7 +158,7 @@ slowest=$(echo "$out" | sed -nE 's/^502 .* max=([0-9]+)\..*/\1/p')
 
 echo "--- After the flood"
 sleep 5
-out=$(load /index.php/index/en 1 3); echo "$out"
+out=$(load "$PAGE" 1 3); echo "$out"
 grep -q '^200 count=3 ' <<<"$out" && ok "serves normally again" || bad "did not recover"
 kills=$(docker exec "$OJS" sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events)
 [ "$kills" = 0 ] && ok "no process killed for memory" || bad "oom_kill=$kills"
