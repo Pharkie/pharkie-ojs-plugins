@@ -79,6 +79,16 @@ docker exec "$OJS" mkdir -p /data/sample-issues &&
 docker exec "$OJS" bash /scripts/ojs/setup-ojs.sh --with-sample-data > /tmp/setup.log 2>&1 ||
   { tail -40 /tmp/setup.log; echo "OJS setup failed." >&2; exit 1; }
 
+# OJS's installer narrows the config to the host it was run from (localhost).
+# The next start writes the real one again, so start it as a server would.
+docker restart "$OJS" >/dev/null
+for _ in $(seq 1 60); do
+  up=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: journal.test' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8081/ea/login)
+  [ "$up" = 200 ] && break
+  sleep 2
+done
+[ "$up" = 200 ] || { docker logs --tail 30 "$OJS" 2>&1 | cut -c1-600; echo "OJS did not come back: $up" >&2; exit 1; }
+
 # shellcheck disable=SC2016
 sql() { docker exec -i "$OJS" sh -c 'mariadb --skip-ssl -N -h"$OJS_DB_HOST" -u"$OJS_DB_USER" -p"$OJS_DB_PASSWORD" "$OJS_DB_NAME"'; }
 export -f sql

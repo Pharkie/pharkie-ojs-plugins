@@ -51,7 +51,7 @@ class Reply:
         self.token = m[1] if m else None
 
     def about(self):
-        return f'{self.status} marked={self.marked} cookies={len(self.cookies)} token={bool(self.token)} location={self.h.get("location")} type={self.h.get("content-type")}'
+        return f'{self.status} marked={self.marked} cookies={len(self.cookies)} token={bool(self.token)} location={self.h.get("location")} type={self.h.get("content-type")} {len(self.body)} bytes'
 
 
 def say(path, headers=None, method='GET', form=None):
