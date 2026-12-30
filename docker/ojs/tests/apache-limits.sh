@@ -48,6 +48,7 @@ OJS_JOURNAL_CONTACT_NAME="Test Contact"
 OJS_JOURNAL_CONTACT_EMAIL=contact@test.invalid
 OJS_PURCHASE_ARTICLE_FEE=3
 OJS_PURCHASE_ISSUE_FEE=25
+OJS_SUB_TYPES=Membership:50
 VARS
 } > "$ENV_FILE"
 dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.staging.yml "$@"; }
