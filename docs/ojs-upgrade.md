@@ -148,7 +148,7 @@ echo "$IMG | $VOL | $OLD | $BK"
    file you did not expect is a hand change on the server: make it a patch,
    or let it go. The tar in step 5 keeps it either way.
 4. **Pause the URL monitors** from a workstation:
-   `scripts/monitoring/maintenance-window.sh --pause`.
+   `bash ../membership-platform/scripts/monitoring/maintenance-window.sh --pause`.
 5. **Stop OJS and back up.** The journal is down from here.
    ```bash
    $DC stop ojs
@@ -177,7 +177,7 @@ echo "$IMG | $VOL | $OLD | $BK"
    stylesheet, sign-in, the wpojs API (`$DC exec -T ojs curl -s
    http://localhost/index.php/<journal>/api/v1/wpojs/ping`), and no `PHP
    Fatal` in `$DC logs ojs`. Then `scripts/monitoring/content-check.sh
-   --host=<host>` and `maintenance-window.sh --resume`.
+   --host=<host>` and `bash ../membership-platform/scripts/monitoring/maintenance-window.sh --resume`.
 9. **Later**, once the journal has run a few days without trouble:
    `rm -r "$BK"` and `docker image rm "$IMG:rollback"`.
 
