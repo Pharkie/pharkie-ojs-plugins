@@ -38,7 +38,8 @@ RUN php /opt/ojs-patches/crossref-error-details.php \
     && php /opt/ojs-patches/recommend-by-similarity.php \
     && php /opt/ojs-patches/citation-style-dropdown.php \
     && php /opt/ojs-patches/recommend-by-author.php \
-    && php /opt/ojs-patches/editorial-history-locale.php
+    && php /opt/ojs-patches/editorial-history-locale.php \
+    && php /opt/ojs-patches/subscription-reminder-from-cron.php
 
 # The patched code, kept where the ojs_data volume cannot hide it. Docker fills
 # a named volume from the image only when the volume is created, so a new image

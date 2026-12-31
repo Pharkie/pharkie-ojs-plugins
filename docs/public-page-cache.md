@@ -71,8 +71,9 @@ reply is not kept, and the next ordinary request fills the cache.
 
 ## Replies OJS sizes itself
 
-About once a minute, and while jobs are queued, OJS picks one request to do
-background work after the reply. It then declares the page's length and closes
+While jobs are queued (and, with OJS's web task runner on, about once a
+minute; our config turns it off), OJS picks one request to do background work
+after the reply. It then declares the page's length and closes
 the connection. Taking the token out after that would leave the visitor waiting
 for bytes that never come, so the plugin leaves that reply exactly as OJS made
 it: cookie and token in place, not marked, not kept.

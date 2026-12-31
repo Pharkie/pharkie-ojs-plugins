@@ -122,9 +122,18 @@ index[application/pdf] =
 oai = On
 repository_id = ojs2.localhost
 
-;;;;;;;;;;;;;;;;;;
-; WP-OJS Integration
-;;;;;;;;;;;;;;;;;;
+;;;;;;;;;;;;;;;;;;;
+; Scheduled Tasks
+;;;;;;;;;;;;;;;;;;;
+
+[schedule]
+; Scheduled tasks run from the container's cron only (entrypoint.sh, hourly on
+; the hour). OJS turns its web runner on when this is not set, which runs tasks
+; at the end of readers' requests as well. It does not see cron's runs, so
+; daily and monthly tasks (reminder emails among them) run a second time.
+; Off means no catch-up: a container that is down at 00:00 (time_zone) misses
+; that day's tasks, and on the 1st the month's.
+task_runner = Off
 
 ;;;;;;;;;;;;;;
 ; Job Queue

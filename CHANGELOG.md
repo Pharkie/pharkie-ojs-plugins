@@ -12,6 +12,10 @@ The journal's files backup now holds `/var/www/html/public` (uploaded images, co
 
 - **Adminer.** The database GUI is gone from `docker-compose.yml`, the local and staging overrides, the devcontainer's port forwards, the e2e tests, `smoke-test.sh` and the hourly `monitor-safe.sh`; nobody used it, and it was one more service listening on the box. Use the MariaDB client in the database container instead: `docker compose exec ojs-db mariadb -u ojs -p ojs` (`docs/support-runbook.md`, "Database access").
 
+### Fixed
+
+- **Scheduled tasks run once.** OJS 3.5 also runs them at the end of web requests unless `[schedule] task_runner` is off, and it does not record the cron's runs, so daily and monthly tasks could run twice. The template turns it off; the container's hourly cron is the only runner. There is no catch-up: a container that is down at 00:00 (journal time) misses that day's tasks. The subscription expiry reminder could only be sent by the web runner (from cron it threw before sending anything), so a core patch (`subscription-reminder-from-cron.php`) goes with it. Test: `docker/ojs/tests/schedule-once.test.sh`.
+
 ### Security
 
 - **Sync API hardening.** Password, email and delete requests for any user who holds any role other than reader, author or reviewer (in any context, ended roles included) are refused with 403 and change nothing; the WordPress sync only ever touches readers, authors and reviewers. A new `[wpojs] trusted_proxies` setting (addresses, CIDRs or `private`) makes the IP allowlist judge the real caller behind a reverse proxy: the last `X-Forwarded-For` hop that is not a trusted proxy, believed only when the TCP peer is one; unset, behaviour is unchanged. `allowed_ips` also takes IPv6 CIDR now.

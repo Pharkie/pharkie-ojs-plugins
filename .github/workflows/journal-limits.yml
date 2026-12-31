@@ -21,4 +21,5 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - run: docker/ojs/tests/schedule-once.test.sh
       - run: docker/ojs/tests/apache-limits.sh
