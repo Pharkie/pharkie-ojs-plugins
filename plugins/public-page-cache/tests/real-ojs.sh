@@ -12,14 +12,7 @@ cd "$(dirname "$0")/../../.." || exit 2
 PROJECT=ojs-page-cache
 ENV_FILE=$(mktemp)
 RULES=plugins/public-page-cache/PublicPageRules.php
-RULES_KEPT=$(mktemp)
-cp "$RULES" "$RULES_KEPT"
-# Our config turns OJS's web task runner off; this test turns it back on, so
-# that OJS also picks requests for scheduled tasks, as a default install does.
 TMPL=docker/ojs/config.inc.php.tmpl
-TMPL_KEPT=$(mktemp)
-cp "$TMPL" "$TMPL_KEPT"
-sed 's/^task_runner = Off$/task_runner = On/' "$TMPL_KEPT" > "$TMPL"
 
 if [ -n "$(docker ps -q --filter label=com.docker.compose.service=ojs)" ]; then
   echo "A journal stack is already running here; stop it first." >&2
@@ -66,15 +59,24 @@ dc() { docker compose -p "$PROJECT" --env-file "$ENV_FILE" -f docker-compose.yml
 
 MADE_NET=""
 docker network inspect sea-net >/dev/null 2>&1 || { docker network create sea-net >/dev/null && MADE_NET=1; }
+RULES_KEPT=$(mktemp)
+TMPL_KEPT=$(mktemp)
 cleanup() {
-  cat "$RULES_KEPT" > "$RULES"
-  cat "$TMPL_KEPT" > "$TMPL"
+  # An empty copy was never taken: leave the file alone.
+  [ -s "$RULES_KEPT" ] && cat "$RULES_KEPT" > "$RULES"
+  [ -s "$TMPL_KEPT" ] && cat "$TMPL_KEPT" > "$TMPL"
   rm -f "$RULES_KEPT" "$TMPL_KEPT"
   dc down -v >/dev/null 2>&1
   [ -n "$MADE_NET" ] && docker network rm sea-net >/dev/null 2>&1
   rm -f "$ENV_FILE"
 }
 trap cleanup EXIT
+
+# The two files this test edits are copied only now, with the restore in place.
+cp "$RULES" "$RULES_KEPT" && cp "$TMPL" "$TMPL_KEPT" || exit 1
+# Our config turns OJS's web task runner off; this test turns it back on, so
+# that OJS also picks requests for scheduled tasks, as a default install does.
+sed 's/^task_runner = Off$/task_runner = On/' "$TMPL_KEPT" > "$TMPL"
 
 dc up -d --build ojs ojs-db || { echo "The stack did not start." >&2; exit 1; }
 OJS=$(dc ps -q ojs)
