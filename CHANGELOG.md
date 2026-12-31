@@ -14,7 +14,7 @@ The journal's files backup now holds `/var/www/html/public` (uploaded images, co
 
 ### Fixed
 
-- **Scheduled tasks run once.** OJS 3.5 also runs them at the end of web requests unless `[schedule] task_runner` is off, and it does not record the cron's runs, so daily and monthly tasks could run twice. The template turns it off; the container's hourly cron is the only runner. There is no catch-up: a container that is down at 00:00 (journal time) misses that day's tasks. Test: `docker/ojs/tests/schedule-once.test.sh`.
+- **Scheduled tasks run once.** OJS 3.5 also runs them at the end of web requests unless `[schedule] task_runner` is off, and it does not record the cron's runs, so daily and monthly tasks could run twice. The template turns it off; the container's hourly cron is the only runner. There is no catch-up: a container that is down at 00:00 (journal time) misses that day's tasks. The subscription expiry reminder could only be sent by the web runner (from cron it threw before sending anything), so a core patch (`subscription-reminder-from-cron.php`) goes with it. Test: `docker/ojs/tests/schedule-once.test.sh`.
 
 ### Security
 

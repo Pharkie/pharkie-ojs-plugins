@@ -74,6 +74,7 @@ OJS ships with built-in plugins and behaviours that sometimes need modification.
 | Patch | What it does |
 |---|---|
 | `crossref-error-details.php` | Captures Crossref deposit error details (OJS 3.5 silently drops them) |
+| `subscription-reminder-from-cron.php` | Lets the subscription expiry reminder run from cron (OJS throws without a web request, so only its web task runner could send it) |
 | `skip-remote-schema-validation.php` | Skips W3C schema validation that causes 13-second timeouts per DOI deposit |
 | `recommend-by-similarity.php` | "Related articles" — 6 items, no pagination, title-first layout, simplified search link |
 | `citation-style-dropdown.php` | Replaces custom citation format dropdown with native `<select>` — shows current format, standard UX |
