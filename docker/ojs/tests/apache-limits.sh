@@ -84,6 +84,8 @@ got=$(docker inspect -f '{{.HostConfig.CpuShares}} {{.HostConfig.Memory}} {{.Hos
 [ "$got" = "421 1610612736 1879048192" ] && ok "ojs: cpu_shares, memory, memory+swap" || bad "ojs limits are '$got'"
 got=$(docker exec "$OJS" cat /proc/sys/net/ipv4/tcp_abort_on_overflow)
 [ "$got" = 1 ] && ok "a full queue resets connections" || bad "tcp_abort_on_overflow is '$got'"
+got=$(docker exec "$OJS" cat /proc/sys/net/ipv4/tcp_syncookies)
+[ "$got" = 0 ] && ok "no SYN cookies to let a burst past a full queue" || bad "tcp_syncookies is '$got'"
 got=$(docker inspect -f '{{.HostConfig.CpuShares}}' "$DB")
 [ "$got" = 421 ] && ok "ojs-db: cpu_shares" || bad "ojs-db cpu_shares is '$got'"
 # The weight the kernel really uses (a container with no setting has 100).
@@ -237,8 +239,14 @@ refused=$(echo "$out" | sed -nE 's/^502 count=([0-9]+) .*/\1/p')
 slowest=$(echo "$out" | sed -nE 's/^502 .* max=([0-9]+)\..*/\1/p')
 [ "${refused:-0}" -ge 100 ] && ok "past the queue, requests are refused (502): $refused" || bad "expected most requests refused, got ${refused:-0}"
 [ "${slowest:-99}" -le 6 ] && ok "refused within seconds" || bad "a refusal took ${slowest:-?}s"
-# Nobody is left hanging: the slowest served request waited its turn behind at
-# most two rounds of 8 s, and none timed out.
+# Nobody gets past a full queue: what is served is what the 24 workers and the
+# 48-place queue (Linux holds one more) take at the start, 73, and a few that
+# slip in as workers start. Over 80 means connections were held back and let in
+# later (tcp_syncookies in docker-compose.yml).
+count=$(echo "$out" | sed -nE 's/^200 count=([0-9]+) .*/\1/p')
+[ "${count:-999}" -le 80 ] && ok "only the workers and the queue are served: $count" || bad "${count:-?} requests got past a full queue"
+# Nobody is left hanging: the slowest served request waited its turn in that
+# queue (three rounds of 8 s and then its own), and none timed out.
 served=$(echo "$out" | sed -nE 's/^200 .* max=([0-9]+)\..*/\1/p')
 [ "${served:-999}" -le 35 ] && ! grep -q '^0 ' <<<"$out" && ok "no request hung" || bad "a request waited ${served:-?}s or never got an answer"
 
