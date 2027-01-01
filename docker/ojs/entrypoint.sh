@@ -206,6 +206,17 @@ done
 # subdirectories owned by root, preventing Apache (www-data) from writing.
 chown -R www-data:www-data /var/www/html/cache 2>/dev/null || true
 
+# The scheduler ran as root until January 2027, and what it wrote under files_dir
+# stayed root's: Apache's jobs could not move usage logs, and the scheduler,
+# now www-data, could not add to its own task logs. Hand back only what is not
+# already www-data's, in the folders the scheduler writes, not the whole volume.
+# find does not follow symlinks and chown -h changes a link, not its target.
+for dir in /var/www/files/usageStats /var/www/files/scheduledTaskLogs; do
+  [ -d "$dir" ] || continue
+  find "$dir" ! -user www-data -exec chown -h www-data:www-data {} + ||
+    echo "[OJS] WARNING: could not give $dir back to www-data." >&2
+done
+
 # --- Hold until the database matches the code ---
 # New code over an old database (or old code over a newer one) must not serve
 # pages or run scheduled tasks. The upgrade itself is run by hand, once, after
@@ -285,7 +296,10 @@ CRON_LINE="0 * * * *   BETTERSTACK_HB_OJS_CRON=${BETTERSTACK_HB_OJS_CRON:-} /usr
 # Create wrapper that distinguishes OJS 3.5 known fatal from real failures
 cat > /usr/local/bin/ojs-scheduler-heartbeat.sh <<'WRAPPER'
 #!/bin/bash
-OUTPUT=$(/usr/local/bin/php /var/www/html/lib/pkp/tools/scheduler.php run 2>&1)
+# As www-data, the user Apache runs as: run as root, it leaves folders under
+# cache/ and files_dir that Apache cannot write. The full path matters: cron's
+# PATH is /usr/bin:/bin, and runuser is in /usr/sbin.
+OUTPUT=$(/usr/sbin/runuser -u www-data -- /usr/local/bin/php /var/www/html/lib/pkp/tools/scheduler.php run 2>&1)
 EXIT=$?
 HB="${BETTERSTACK_HB_OJS_CRON:-}"
 if [ -z "$HB" ]; then exit $EXIT; fi

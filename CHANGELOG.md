@@ -8,6 +8,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 The journal's files backup now holds `/var/www/html/public` (uploaded images, covers, site styles) as well as `/var/www/files`, in the same tarball under `public/`. Restoring it takes two commands: `docs/setup-guide.md`, "Restoring the files".
 
+- **A full journal queue turns people away at once.** In a burst of more than 48 connections Linux switched to SYN cookies, and a connection that then found Apache's queue full was neither queued nor refused: it waited, sometimes past 90 seconds, and was let in when a worker freed. `net.ipv4.tcp_syncookies=0` in the journal container (`docker-compose.yml`) makes those get Caddy's 502 in about 3 seconds like the rest. It was why the flood test failed about one run in three.
+- **Scheduled tasks run as `www-data`.** Run by root, they left folders under `cache/` and `files_dir` that Apache could not write, so queued usage-statistics jobs failed. At start the entrypoint hands what root left in `usageStats/` and `scheduledTaskLogs/` back to `www-data`.
+
 ### Removed
 
 - **Adminer.** The database GUI is gone from `docker-compose.yml`, the local and staging overrides, the devcontainer's port forwards, the e2e tests, `smoke-test.sh` and the hourly `monitor-safe.sh`; nobody used it, and it was one more service listening on the box. Use the MariaDB client in the database container instead: `docker compose exec ojs-db mariadb -u ojs -p ojs` (`docs/support-runbook.md`, "Database access").

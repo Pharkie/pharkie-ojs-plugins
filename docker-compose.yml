@@ -101,13 +101,20 @@ services:
     # weight 50, so each Harbour container gets twice this one's share; an
     # older runc makes it 16, so six times. No one number gives twice on both.
     cpu_shares: 421
-    # A full queue must fail fast. By default Linux lets a burst of connections
-    # believe they are open and retries them quietly for a minute or more;
-    # with this it resets them and Caddy answers 502 (most refusals take about
-    # 3 s, Caddy's dial timeout). This container's network only, whose one
-    # client is Caddy.
+    # A full queue must fail fast: Linux drops what does not fit and Caddy
+    # answers 502, mostly after about 3 s (its dial timeout). By default a
+    # burst is instead let to believe it is connected and is taken in whenever
+    # a worker frees, a minute or more later. Two settings are needed.
+    # tcp_syncookies=0: more than 48 connections arriving together switch Linux
+    # to SYN cookies, and a cookie connection that finds the queue full is
+    # dropped silently, whatever the other setting says; the client keeps
+    # resending its request and gets in later. tcp_abort_on_overflow=1: without
+    # cookies, a connection that completes into a full queue is reset. This
+    # container's network only, whose one client is Caddy, so there is no SYN
+    # flood from outside for the cookies to guard against.
     sysctls:
       - net.ipv4.tcp_abort_on_overflow=1
+      - net.ipv4.tcp_syncookies=0
     # Memory: above this the kernel drops the journal's file cache, then swaps
     # up to 256 MB of its processes (the box's one swap file is shared by
     # everything, on the same disk). Past that it kills a process inside this
