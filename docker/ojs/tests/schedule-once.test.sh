@@ -20,7 +20,7 @@ setting() {  # SECTION KEY
 [ "$(setting schedule task_runner)" = Off ] && ok "web task runner is off" || bad "[schedule] task_runner is not Off"
 grep -q '^CRON_LINE="0 \* \* \* \* .*/usr/local/bin/ojs-scheduler-heartbeat\.sh"$' "$HERE/entrypoint.sh" \
   && ok "cron runs on the hour" || bad "no hourly cron line in entrypoint.sh"
-grep -q 'runuser -u www-data -- /usr/local/bin/php /var/www/html/lib/pkp/tools/scheduler\.php run' "$HERE/entrypoint.sh" \
+grep -q '/usr/sbin/runuser -u www-data -- /usr/local/bin/php /var/www/html/lib/pkp/tools/scheduler\.php run' "$HERE/entrypoint.sh" \
   && ok "cron's script runs the scheduler as www-data" || bad "cron's script does not run scheduler.php as www-data"
 grep -q '^echo "\$CRON_LINE" | crontab -$' "$HERE/entrypoint.sh" \
   && ok "the line is installed" || bad "the cron line is not installed"

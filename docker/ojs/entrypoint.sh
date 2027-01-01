@@ -297,8 +297,9 @@ CRON_LINE="0 * * * *   BETTERSTACK_HB_OJS_CRON=${BETTERSTACK_HB_OJS_CRON:-} /usr
 cat > /usr/local/bin/ojs-scheduler-heartbeat.sh <<'WRAPPER'
 #!/bin/bash
 # As www-data, the user Apache runs as: run as root, it leaves folders under
-# cache/ and files_dir that Apache cannot write. runuser keeps cron's environment.
-OUTPUT=$(runuser -u www-data -- /usr/local/bin/php /var/www/html/lib/pkp/tools/scheduler.php run 2>&1)
+# cache/ and files_dir that Apache cannot write. The full path matters: cron's
+# PATH is /usr/bin:/bin, and runuser is in /usr/sbin.
+OUTPUT=$(/usr/sbin/runuser -u www-data -- /usr/local/bin/php /var/www/html/lib/pkp/tools/scheduler.php run 2>&1)
 EXIT=$?
 HB="${BETTERSTACK_HB_OJS_CRON:-}"
 if [ -z "$HB" ]; then exit $EXIT; fi
